@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ArrowLeft, CheckCircle2, Globe, Loader2, Trash2 } from "lucide-react";
 import type { Article, ArticleBlock, CategoryId } from "../types";
-import { CATEGORY_LABELS } from "../utils/format";
+import { ALL_CATEGORIES, CATEGORY_LABELS } from "../utils/format";
 
 interface TranslatorStudioViewProps {
   publishedTranslations: Article[];
@@ -83,9 +83,9 @@ export function TranslatorStudioView({
       setDraft({
         title: String(art.title || ""),
         subtitle: String(art.subtitle || ""),
-        category: (["ai", "datacenter", "it", "business", "growth"].includes(art.category)
+        category: (ALL_CATEGORIES.includes(art.category)
           ? art.category
-          : "ai") as CategoryId,
+          : "world-tech") as CategoryId,
         author: String(art.author || "تحریریه ویراگستر"),
         sourceTitle: String(art.sourceTitle || "منبع بین‌المللی"),
         sourceUrl: String(art.sourceUrl || ""),
@@ -112,7 +112,15 @@ export function TranslatorStudioView({
       author: draft.author || "تحریریه ویراگستر",
       date: new Date().toLocaleDateString("fa-IR"),
       readTime: draft.readTime || "۵ دقیقه",
-      accentTone: draft.category === "growth" ? "umber" : draft.category === "ai" ? "cobalt" : "slate",
+      accentTone:
+        draft.category === "editorial" ||
+        draft.category === "editors-pick" ||
+        draft.category === "success-story" ||
+        draft.category === "caricature"
+          ? "magenta"
+          : draft.category === "personal-growth"
+            ? "umber"
+            : "teal",
       isTranslated: true,
       sourceTitle: draft.sourceTitle,
       sourceUrl: draft.sourceUrl,
@@ -256,11 +264,11 @@ export function TranslatorStudioView({
                 className="mt-1.5 w-full px-3 py-2 text-xs rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0E1015] text-[#111827] dark:text-white"
               >
                 <option value="">تشخیص خودکار</option>
-                <option value="ai">هوش مصنوعی</option>
-                <option value="datacenter">دیتاسنتر</option>
-                <option value="it">فناوری اطلاعات</option>
-                <option value="business">مدیریت کسب‌وکار</option>
-                <option value="growth">توسعه فردی</option>
+                {ALL_CATEGORIES.map((catId) => (
+                  <option key={catId} value={catId}>
+                    {CATEGORY_LABELS[catId]}
+                  </option>
+                ))}
               </select>
             </label>
           </div>

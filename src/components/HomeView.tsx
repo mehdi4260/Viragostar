@@ -1,6 +1,11 @@
 import { ArrowLeft, Moon, Search, Sun } from "lucide-react";
-import type { Article, Product, RouteView } from "../types";
-import { CATEGORY_LABELS, formatToman, toPersianDigits } from "../utils/format";
+import type { Article, CategoryId, Product, RouteView } from "../types";
+import {
+  CATEGORY_LABELS,
+  CATEGORY_SHORT_LABELS,
+  formatToman,
+  toPersianDigits,
+} from "../utils/format";
 import { MediaFallback } from "./MediaFallback";
 import { ArticleCoverArt } from "./ArticleCoverArt";
 import { BookCoverArt } from "./BookCoverArt";
@@ -13,6 +18,7 @@ interface HomeViewProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onOpenArticle: (article: Article) => void;
+  onOpenCategory: (category: CategoryId) => void;
   onNavigate: (route: RouteView) => void;
   onSelectProduct: (product: Product) => void;
   onAddToCart: (product: Product) => void;
@@ -26,6 +32,7 @@ export function HomeView({
   searchQuery,
   onSearchChange,
   onOpenArticle,
+  onOpenCategory,
   onNavigate,
   onSelectProduct,
   onAddToCart,
@@ -44,39 +51,46 @@ export function HomeView({
   const mosaicTop = visibleArticles[1] ?? articles[1];
   const mosaicBottom = visibleArticles[2] ?? articles[2];
   const wireStream = visibleArticles.slice(3, 8);
+
   const techReports = visibleArticles.filter(
-    (a) => a.category === "ai" || a.category === "datacenter" || a.category === "it"
+    (a) =>
+      a.category === "iran-tech" ||
+      a.category === "world-tech" ||
+      a.category === "datacenter-network"
   );
-  const featuredTechLead = techReports[1] ?? techReports[0];
-  const featuredTechSide = techReports.slice(2, 5);
+  const featuredTechLead =
+    techReports.find((a) => a.id === "iran-cloud-ecosystem-2026") ?? techReports[0];
+  const featuredTechSide = techReports.filter((a) => a.id !== featuredTechLead?.id).slice(0, 3);
+
   const dossierArticles = visibleArticles.filter(
-    (a) => a.category === "business" || a.category === "growth" || a.category === "it"
+    (a) =>
+      a.category === "management" ||
+      a.category === "personal-growth" ||
+      a.category === "success-story"
   );
+
+  const magazineCorner = visibleArticles.filter(
+    (a) =>
+      a.category === "editorial" ||
+      a.category === "editors-pick" ||
+      a.category === "caricature" ||
+      a.category === "entertainment"
+  );
+
   const showcaseProducts = products.slice(0, 3);
 
   return (
     <div className="bg-white dark:bg-[#090C0E]">
-      {/* Slim editorial utility strip directly below top bar */}
-      <div className="border-b border-neutral-200 dark:border-neutral-800/90 bg-[#F6F8F8] dark:bg-[#0C1013]">
+      {/* Slim editorial utility strip */}
+      <div className="border-b border-neutral-200 dark:border-neutral-800/90 bg-white dark:bg-[#090C0E]">
         <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 h-12 flex items-center justify-between gap-4">
-          <div className="hidden md:flex items-center gap-3 text-xs font-medium text-neutral-600 dark:text-neutral-400">
+          <div className="hidden sm:flex items-center gap-2.5 text-xs font-medium text-neutral-600 dark:text-neutral-400 whitespace-nowrap shrink-0">
             <span className="font-bold text-[#0A0B0E] dark:text-white">سه‌شنبه ۲ دی ۱۴۰۵</span>
             <span aria-hidden="true" className="text-neutral-300 dark:text-neutral-700">|</span>
-            <button type="button" onClick={() => onNavigate("tech")} className="hover:text-[#B1005D] dark:hover:text-[#3BD1C9] cursor-pointer transition-colors">
-              هوش مصنوعی
-            </button>
-            <button type="button" onClick={() => onNavigate("tech")} className="hover:text-[#B1005D] dark:hover:text-[#3BD1C9] cursor-pointer transition-colors">
-              دیتاسنتر
-            </button>
-            <button type="button" onClick={() => onNavigate("business")} className="hover:text-[#B1005D] dark:hover:text-[#3BD1C9] cursor-pointer transition-colors">
-              مدیریت و توسعه فردی
-            </button>
-            <button type="button" onClick={() => onNavigate("store")} className="hover:text-[#B1005D] dark:hover:text-[#3BD1C9] cursor-pointer transition-colors">
-              نشر و کتاب
-            </button>
+            <span>نشریه فناوری، مرکز داده، مدیریت و فرهنگ</span>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-1 md:flex-initial justify-end">
+          <div className="flex items-center gap-2.5 flex-1 sm:flex-initial justify-end">
             <div className="relative flex-1 sm:w-64">
               <Search className="w-3.5 h-3.5 text-neutral-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -120,7 +134,6 @@ export function HomeView({
           {/* SECTION 1: Flagship 4-Tile Bento Mosaic Hero */}
           <section className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-14">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
-              {/* Dominant Lead Tile */}
               {leadStory && (
                 <article
                   onClick={() => onOpenArticle(leadStory)}
@@ -146,7 +159,9 @@ export function HomeView({
                   <div className="relative z-10 p-6 sm:p-8 lg:p-9">
                     <div className="flex items-center gap-2.5 text-xs mb-3">
                       <span className="inline-block w-6 h-[3px] bg-[#2DBDB6]" aria-hidden="true" />
-                      <span className="font-bold text-[#6CEAE4]">{CATEGORY_LABELS[leadStory.category]}</span>
+                      <span className="font-bold text-[#6CEAE4]">
+                        {CATEGORY_SHORT_LABELS[leadStory.category]}
+                      </span>
                       <span aria-hidden="true" className="text-neutral-400">·</span>
                       <span className="text-neutral-200">{leadStory.date}</span>
                       <span aria-hidden="true" className="text-neutral-400">·</span>
@@ -164,7 +179,6 @@ export function HomeView({
                 </article>
               )}
 
-              {/* Center Stacked Dual Photographic Tiles */}
               <div className="lg:col-span-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-3.5">
                 {[mosaicTop, mosaicBottom].filter(Boolean).map((item, idx) => (
                   <article
@@ -190,7 +204,7 @@ export function HomeView({
                     <div className="relative z-10 p-5">
                       <div className="flex items-center gap-2 text-[11px] text-neutral-200 mb-1.5">
                         <span className={`font-bold ${idx === 0 ? "text-[#4ADED7]" : "text-[#F07AB4]"}`}>
-                          {CATEGORY_LABELS[item.category]}
+                          {CATEGORY_SHORT_LABELS[item.category]}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>{item.readTime}</span>
@@ -203,12 +217,11 @@ export function HomeView({
                 ))}
               </div>
 
-              {/* Left High-Contrast Editorial Wire Panel */}
               <aside className="lg:col-span-3 rounded-lg bg-[#0B0E11] text-white border border-neutral-800 p-5 flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between pb-3.5 mb-1 border-b border-neutral-800">
                     <h2 className="text-sm font-extrabold tracking-tight text-white">
-                      نبض فناوری و کسب‌وکار
+                      نبض ویراگستر
                     </h2>
                     <button
                       type="button"
@@ -235,7 +248,7 @@ export function HomeView({
                               {item.title}
                             </h3>
                             <p className="mt-1 text-[11px] text-neutral-400">
-                              {CATEGORY_LABELS[item.category]} · {item.readTime}
+                              {CATEGORY_SHORT_LABELS[item.category]} · {item.readTime}
                             </p>
                           </div>
                         </button>
@@ -255,27 +268,26 @@ export function HomeView({
             </div>
           </section>
 
-          {/* SECTION 2: Asymmetric Feature Grid */}
+          {/* SECTION 2: Iran & World Tech + Data Center */}
           <section className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 pb-16">
             <div className="flex items-end justify-between pb-3.5 mb-7 border-b-2 border-[#0A0B0E] dark:border-neutral-700">
               <div className="flex items-center gap-3">
                 <span className="w-2 h-6 bg-[#B1005D] rounded-xs hidden sm:block" aria-hidden="true" />
                 <h2 className="text-xl sm:text-2xl font-extrabold text-[#0A0B0E] dark:text-white">
-                  تازه‌ترین گزارش‌های فناوری اطلاعات و هوش مصنوعی
+                  اخبار فناوری ایران و جهان، مرکز داده و شبکه
                 </h2>
               </div>
               <button
                 type="button"
-                onClick={() => onNavigate("tech")}
+                onClick={() => onOpenCategory("iran-tech")}
                 className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#B1005D] dark:text-[#3BD1C9] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <span>همه مطالب</span>
+                <span>مشاهده همه</span>
                 <ArrowLeft className="w-4 h-4" />
               </button>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              {/* Wide Lead Feature */}
               {featuredTechLead && (
                 <article
                   onClick={() => onOpenArticle(featuredTechLead)}
@@ -312,7 +324,6 @@ export function HomeView({
                 </article>
               )}
 
-              {/* Stacked crisp horizontal editorial cards */}
               <div className="lg:col-span-5 divide-y divide-neutral-200 dark:divide-neutral-800 border-t lg:border-t-0 border-neutral-200 dark:border-neutral-800">
                 {featuredTechSide.map((article) => (
                   <article
@@ -323,7 +334,7 @@ export function HomeView({
                     <div className="col-span-7 sm:col-span-8">
                       <div className="flex items-center gap-1.5 text-[11px] text-neutral-500 dark:text-neutral-400 mb-1.5">
                         <span className="font-bold text-[#14827C] dark:text-[#3BD1C9]">
-                          {CATEGORY_LABELS[article.category]}
+                          {CATEGORY_SHORT_LABELS[article.category]}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>{article.readTime}</span>
@@ -352,22 +363,22 @@ export function HomeView({
             </div>
           </section>
 
-          {/* SECTION 3: Full-Width Dark Editorial Dossier Band */}
+          {/* SECTION 3: Dark Editorial Dossier Band — Management, Growth & Success Story */}
           <section className="bg-[#0B0E11] text-white py-16 border-y border-neutral-800">
             <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8">
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 mb-10 border-b border-neutral-800">
                 <div>
                   <p className="text-xs font-bold text-[#3BD1C9] mb-2">پرونده ویژه تحریریه</p>
                   <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
-                    مدیریت کسب‌وکار، امنیت و زیست‌کار عمیق
+                    مقالات مدیریتی، توسعه فردی و داستان یک موفقیت
                   </h2>
                 </div>
                 <button
                   type="button"
-                  onClick={() => onNavigate("business")}
+                  onClick={() => onOpenCategory("management")}
                   className="inline-flex items-center gap-1.5 text-sm font-semibold text-neutral-200 hover:text-[#3BD1C9] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <span>مشاهده همه پرونده‌ها</span>
+                  <span>مشاهده پرونده</span>
                   <ArrowLeft className="w-4 h-4" />
                 </button>
               </div>
@@ -392,7 +403,9 @@ export function HomeView({
                     </div>
 
                     <div className="flex items-center gap-2 text-xs text-neutral-400 mb-2">
-                      <span className="font-bold text-[#F07AB4]">{CATEGORY_LABELS[article.category]}</span>
+                      <span className="font-bold text-[#F07AB4]">
+                        {CATEGORY_SHORT_LABELS[article.category]}
+                      </span>
                       <span aria-hidden="true">·</span>
                       <span>{article.author}</span>
                       <span aria-hidden="true">·</span>
@@ -411,8 +424,58 @@ export function HomeView({
             </div>
           </section>
 
-          {/* SECTION 4: Warm Archival Cultural Bookstore Band */}
-          <section className="bg-[#F4F3F0] dark:bg-[#101418] py-16 border-b border-neutral-200 dark:border-neutral-800">
+          {/* SECTION 4: Magazine Corner — Editorial, Editor's Pick, Caricature & Entertainment */}
+          {magazineCorner.length > 0 && (
+            <section className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-16">
+              <div className="flex items-end justify-between pb-3.5 mb-7 border-b-2 border-[#0A0B0E] dark:border-neutral-700">
+                <div className="flex items-center gap-3">
+                  <span className="w-2 h-6 bg-[#2DBDB6] rounded-xs hidden sm:block" aria-hidden="true" />
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-[#0A0B0E] dark:text-white">
+                    سرمقاله، انتخاب سردبیر، کاریکاتور و سرگرمی
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenCategory("editorial")}
+                  className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#14827C] dark:text-[#3BD1C9] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span>همه بخش‌های مجله</span>
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                {magazineCorner.slice(0, 4).map((item) => (
+                  <article
+                    key={item.id}
+                    onClick={() => onOpenArticle(item)}
+                    className="group cursor-pointer flex flex-col"
+                  >
+                    <div className="aspect-[4/3] rounded-lg overflow-hidden bg-neutral-100 dark:bg-neutral-900 mb-3.5">
+                      {item.image ? (
+                        <MediaFallback
+                          src={item.image}
+                          alt={item.title}
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                        />
+                      ) : (
+                        <ArticleCoverArt category={item.category} accentTone={item.accentTone} />
+                      )}
+                    </div>
+                    <p className="text-[11px] font-bold text-[#B1005D] dark:text-[#3BD1C9] mb-1.5">
+                      {CATEGORY_SHORT_LABELS[item.category]} · {item.readTime}
+                    </p>
+                    <h3 className="text-[15px] font-bold leading-6 text-[#0A0B0E] dark:text-white group-hover:text-[#B1005D] dark:group-hover:text-[#3BD1C9] transition-colors line-clamp-2">
+                      {item.title}
+                    </h3>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* SECTION 5: Warm Archival Cultural Bookstore Band */}
+          <section className="bg-[#F4F3F0] dark:bg-[#101418] py-16 border-y border-neutral-200 dark:border-neutral-800">
             <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8">
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 mb-10 border-b border-neutral-300/80 dark:border-neutral-800">
                 <div>
@@ -497,7 +560,7 @@ export function HomeView({
             </div>
           </section>
 
-          {/* SECTION 5: Editorial AI Translator Callout */}
+          {/* SECTION 6: Editorial AI Translator Callout */}
           <section className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 pt-14 pb-4">
             <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-[#F6F8F8] dark:bg-[#101519] px-6 sm:px-10 py-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
               <div className="max-w-2xl">
@@ -508,7 +571,7 @@ export function HomeView({
                   مقالات تخصصی خارجی را در چند ثانیه دریافت، ترجمه و منتشر کنید
                 </h2>
                 <p className="mt-2 text-sm leading-7 text-neutral-600 dark:text-neutral-400">
-                  با اتصال به مدل‌های هوش مصنوعی، لینک یا متن مقالات بین‌المللی فناوری و مدیریت را با لحن دلخواه (ژورنالیستی یا مدیریتی) ترجمه و مستقیماً وارد صفحه نخست ویراگستر کنید.
+                  با اتصال به مدل‌های هوش مصنوعی، لینک یا متن مقالات بین‌المللی فناوری و مدیریت را با لحن دلخواه ترجمه و مستقیماً در دسته‌بندی‌های ده‌گانه ویراگستر منتشر کنید.
                 </p>
               </div>
               <button

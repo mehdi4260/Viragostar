@@ -1,5 +1,5 @@
 import type { CategoryId } from "../types";
-import { CATEGORY_LABELS } from "../utils/format";
+import { CATEGORY_SHORT_LABELS } from "../utils/format";
 
 interface ArticleCoverArtProps {
   category: CategoryId;
@@ -7,20 +7,20 @@ interface ArticleCoverArtProps {
 }
 
 const TONE_MAP: Record<string, { bg: string; stroke: string; text: string }> = {
-  cobalt: {
-    bg: "bg-[#EFF7F6] dark:bg-[#101A1A]",
+  teal: {
+    bg: "bg-[#EFF8F7] dark:bg-[#0F1B1B]",
     stroke: "#14827C",
     text: "text-[#14827C] dark:text-[#3BD1C9]",
   },
+  magenta: {
+    bg: "bg-[#FBF2F6] dark:bg-[#1D1017]",
+    stroke: "#B1005D",
+    text: "text-[#B1005D] dark:text-[#F07AB4]",
+  },
   slate: {
-    bg: "bg-[#F1F3F5] dark:bg-[#16191F]",
+    bg: "bg-[#F1F3F5] dark:bg-[#15191E]",
     stroke: "#374151",
     text: "text-[#374151] dark:text-[#CBD5E1]",
-  },
-  charcoal: {
-    bg: "bg-[#EFEFEF] dark:bg-[#15171C]",
-    stroke: "#18181B",
-    text: "text-[#18181B] dark:text-[#D4D4D8]",
   },
   umber: {
     bg: "bg-[#F4F1EC] dark:bg-[#1C1916]",
@@ -29,18 +29,30 @@ const TONE_MAP: Record<string, { bg: string; stroke: string; text: string }> = {
   },
 };
 
-export function ArticleCoverArt({ category, accentTone = "cobalt" }: ArticleCoverArtProps) {
-  const palette = TONE_MAP[accentTone] ?? TONE_MAP.cobalt;
+export function ArticleCoverArt({ category, accentTone = "teal" }: ArticleCoverArtProps) {
+  const defaultTone =
+    category === "editorial" ||
+    category === "editors-pick" ||
+    category === "success-story" ||
+    category === "caricature"
+      ? "magenta"
+      : category === "personal-growth"
+        ? "umber"
+        : category === "management"
+          ? "slate"
+          : "teal";
+
+  const palette = TONE_MAP[accentTone] ?? TONE_MAP[defaultTone];
 
   return (
     <div className={`relative w-full h-full overflow-hidden ${palette.bg} flex items-end justify-between p-5`}>
       <svg
         viewBox="0 0 280 180"
-        className="absolute inset-0 w-full h-full opacity-[0.22]"
+        className="absolute inset-0 w-full h-full opacity-[0.24]"
         preserveAspectRatio="xMidYMid slice"
         aria-hidden="true"
       >
-        {category === "datacenter" || category === "it" ? (
+        {category === "datacenter-network" ? (
           <>
             <rect x="28" y="24" width="60" height="132" fill="none" stroke={palette.stroke} strokeWidth="1.2" />
             <rect x="108" y="24" width="60" height="132" fill="none" stroke={palette.stroke} strokeWidth="1.2" />
@@ -53,13 +65,34 @@ export function ArticleCoverArt({ category, accentTone = "cobalt" }: ArticleCove
               </g>
             ))}
           </>
-        ) : category === "ai" ? (
+        ) : category === "caricature" ? (
+          <>
+            <circle cx="140" cy="76" r="42" fill="none" stroke={palette.stroke} strokeWidth="1.6" />
+            <circle cx="124" cy="68" r="4" fill={palette.stroke} />
+            <circle cx="156" cy="68" r="4" fill={palette.stroke} />
+            <path d="M120 92 Q140 108 162 88" fill="none" stroke={palette.stroke} strokeWidth="1.6" />
+            <path d="M180 42 L222 24 L236 52 L192 66 Z" fill="none" stroke={palette.stroke} strokeWidth="1.3" />
+          </>
+        ) : category === "entertainment" ? (
+          <>
+            <rect x="48" y="34" width="184" height="112" rx="14" fill="none" stroke={palette.stroke} strokeWidth="1.5" />
+            <polygon points="124,68 124,112 164,90" fill="none" stroke={palette.stroke} strokeWidth="1.6" />
+          </>
+        ) : category === "editorial" || category === "editors-pick" ? (
+          <>
+            <line x1="40" y1="42" x2="240" y2="42" stroke={palette.stroke} strokeWidth="1.5" />
+            <line x1="40" y1="68" x2="205" y2="68" stroke={palette.stroke} strokeWidth="1.1" />
+            <line x1="40" y1="94" x2="225" y2="94" stroke={palette.stroke} strokeWidth="1.1" />
+            <line x1="40" y1="120" x2="175" y2="120" stroke={palette.stroke} strokeWidth="1.1" />
+            <circle cx="222" cy="126" r="14" fill="none" stroke={palette.stroke} strokeWidth="1.4" />
+          </>
+        ) : category === "world-tech" || category === "iran-tech" ? (
           <>
             <circle cx="140" cy="90" r="64" fill="none" stroke={palette.stroke} strokeWidth="1.2" />
-            <circle cx="140" cy="90" r="42" fill="none" stroke={palette.stroke} strokeWidth="1.2" strokeDasharray="4 4" />
-            <circle cx="140" cy="90" r="16" fill="none" stroke={palette.stroke} strokeWidth="1.5" />
-            <line x1="20" y1="90" x2="260" y2="90" stroke={palette.stroke} strokeWidth="0.9" />
-            <line x1="140" y1="10" x2="140" y2="170" stroke={palette.stroke} strokeWidth="0.9" />
+            <ellipse cx="140" cy="90" rx="30" ry="64" fill="none" stroke={palette.stroke} strokeWidth="1.1" />
+            <line x1="76" y1="90" x2="204" y2="90" stroke={palette.stroke} strokeWidth="1" />
+            <line x1="88" y1="60" x2="192" y2="60" stroke={palette.stroke} strokeWidth="0.9" />
+            <line x1="88" y1="120" x2="192" y2="120" stroke={palette.stroke} strokeWidth="0.9" />
           </>
         ) : (
           <>
@@ -76,10 +109,10 @@ export function ArticleCoverArt({ category, accentTone = "cobalt" }: ArticleCove
         )}
       </svg>
 
-      <span className={`relative z-10 text-xs font-semibold ${palette.text}`}>
-        پرونده {CATEGORY_LABELS[category] ?? "تحلیلی"}
+      <span className={`relative z-10 text-xs font-bold ${palette.text}`}>
+        {CATEGORY_SHORT_LABELS[category] ?? "ویراگستر"}
       </span>
-      <span className="relative z-10 text-[11px] font-mono-tabular text-neutral-500 dark:text-neutral-400">
+      <span className="relative z-10 text-[10px] font-mono-tabular text-neutral-500 dark:text-neutral-400">
         VIRAGOSTAR
       </span>
     </div>

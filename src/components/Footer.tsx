@@ -1,11 +1,29 @@
 import { useState, FormEvent } from "react";
-import type { RouteView } from "../types";
+import type { CategoryId, RouteView } from "../types";
+import { CATEGORY_SHORT_LABELS } from "../utils/format";
 
 interface FooterProps {
   onNavigate: (route: RouteView) => void;
+  onOpenCategory?: (category: CategoryId) => void;
 }
 
-export function Footer({ onNavigate }: FooterProps) {
+const FOOTER_TECH_CATS: CategoryId[] = [
+  "iran-tech",
+  "world-tech",
+  "datacenter-network",
+  "management",
+  "personal-growth",
+];
+
+const FOOTER_MAG_CATS: CategoryId[] = [
+  "editorial",
+  "editors-pick",
+  "success-story",
+  "caricature",
+  "entertainment",
+];
+
+export function Footer({ onNavigate, onOpenCategory }: FooterProps) {
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<"idle" | "error" | "subscribed">("idle");
   const [feedback, setFeedback] = useState("");
@@ -35,7 +53,7 @@ export function Footer({ onNavigate }: FooterProps) {
     <footer className="mt-16 border-t-[3px] border-[#B1005D] bg-[#0B0E11] text-neutral-300">
       <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-14">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-10">
-          <div className="md:col-span-5">
+          <div className="md:col-span-4">
             <button
               type="button"
               onClick={() => onNavigate("home")}
@@ -49,48 +67,49 @@ export function Footer({ onNavigate }: FooterProps) {
               />
             </button>
             <p className="mt-4 text-sm leading-7 text-neutral-400 max-w-md">
-              نشریه تخصصی فناوری اطلاعات، دیتاسنتر، هوش مصنوعی، مدیریت کسب‌وکار و توسعه فردی؛
+              نشریه تخصصی فناوری اطلاعات، دیتاسنتر و شبکه، هوش مصنوعی، مدیریت کسب‌وکار و توسعه فردی؛
               همراه با فروشگاه کتاب‌های منتخب و کالاهای فرهنگی برای ذهن‌های کنجکاو.
             </p>
           </div>
 
           <div className="md:col-span-2">
-            <h4 className="text-sm font-bold text-white mb-4">بخش‌های نشریه</h4>
+            <h4 className="text-sm font-bold text-white mb-4">فناوری و مدیریت</h4>
             <ul className="space-y-2.5 text-sm text-neutral-400">
-              <li>
-                <button type="button" onClick={() => onNavigate("tech")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
-                  فناوری و هوش مصنوعی
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => onNavigate("business")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
-                  مدیریت و توسعه فردی
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => onNavigate("translator")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
-                  مترجم هوشمند مقالات
-                </button>
-              </li>
+              {FOOTER_TECH_CATS.map((cat) => (
+                <li key={cat}>
+                  <button
+                    type="button"
+                    onClick={() => (onOpenCategory ? onOpenCategory(cat) : onNavigate("tech"))}
+                    className="hover:text-[#3BD1C9] cursor-pointer transition-colors text-right"
+                  >
+                    {CATEGORY_SHORT_LABELS[cat]}
+                  </button>
+                </li>
+              ))}
             </ul>
           </div>
 
-          <div className="md:col-span-2">
-            <h4 className="text-sm font-bold text-white mb-4">فروشگاه</h4>
+          <div className="md:col-span-3">
+            <h4 className="text-sm font-bold text-white mb-4">تحریریه و مجله</h4>
             <ul className="space-y-2.5 text-sm text-neutral-400">
-              <li>
+              {FOOTER_MAG_CATS.map((cat) => (
+                <li key={cat}>
+                  <button
+                    type="button"
+                    onClick={() => (onOpenCategory ? onOpenCategory(cat) : onNavigate("business"))}
+                    className="hover:text-[#3BD1C9] cursor-pointer transition-colors text-right"
+                  >
+                    {CATEGORY_SHORT_LABELS[cat]}
+                  </button>
+                </li>
+              ))}
+              <li className="pt-1 border-t border-neutral-800/80 flex items-center gap-3 text-xs">
                 <button type="button" onClick={() => onNavigate("store")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
-                  کتاب‌های تخصصی
+                  فروشگاه کتاب
                 </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => onNavigate("store")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
-                  لوازم و کالاهای فرهنگی
-                </button>
-              </li>
-              <li>
-                <button type="button" onClick={() => onNavigate("store")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
-                  فصلنامه چاپی
+                <span className="text-neutral-700">·</span>
+                <button type="button" onClick={() => onNavigate("translator")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
+                  مترجم هوشمند
                 </button>
               </li>
             </ul>

@@ -20,7 +20,18 @@ const ai = new GoogleGenAI({
 });
 
 const ALLOWED_MODELS = new Set(["gemini-helium", "gemini-3.5-flash-lite"]);
-const ALLOWED_CATEGORIES = new Set(["ai", "datacenter", "it", "business", "growth"]);
+const ALLOWED_CATEGORIES = new Set([
+  "iran-tech",
+  "world-tech",
+  "datacenter-network",
+  "management",
+  "personal-growth",
+  "caricature",
+  "entertainment",
+  "editorial",
+  "editors-pick",
+  "success-story",
+]);
 const ALLOWED_STYLES = new Set(["editorial", "literal", "executive"]);
 
 // Authoritative server-side catalog pricing (in Tomans) so checkout totals are never trusted from client
@@ -177,7 +188,18 @@ ${styleInstructions}
         subtitle: { type: "string", description: "روتیتر یا لید دو جمله‌ای فارسی" },
         category: {
           type: "string",
-          enum: ["ai", "datacenter", "it", "business", "growth"],
+          enum: [
+            "iran-tech",
+            "world-tech",
+            "datacenter-network",
+            "management",
+            "personal-growth",
+            "caricature",
+            "entertainment",
+            "editorial",
+            "editors-pick",
+            "success-story",
+          ],
           description: "دسته‌بندی مناسب مقاله در ویراگستر",
         },
         author: { type: "string", description: "نام نویسنده یا منبع اصلی" },
@@ -220,7 +242,7 @@ ${styleInstructions}
 
       const prompt = `لطفاً محتوای مقاله موجود در نشانی زیر را بررسی کرده و آن را به فارسی استاندارد برای انتشار در نشریه ویراگستر ترجمه و بازآفرینی کنید:
 نشانی مقاله: ${check.normalized}
-${forcedCategory ? `دسته‌بندی پیشنهادی: ${forcedCategory}` : "بهترین دسته‌بندی را میان ai, datacenter, it, business, growth انتخاب کنید."}`;
+${forcedCategory ? `دسته‌بندی پیشنهادی: ${forcedCategory}` : "بهترین دسته‌بندی را میان iran-tech, world-tech, datacenter-network, management, personal-growth, caricature, entertainment, editorial, editors-pick, success-story انتخاب کنید."}`;
 
       interaction = await ai.interactions.create({
         model: chosenModel,
@@ -245,7 +267,7 @@ ${forcedCategory ? `دسته‌بندی پیشنهادی: ${forcedCategory}` : "
       return res.json({
         article: {
           ...parsed,
-          category: forcedCategory || (ALLOWED_CATEGORIES.has(String(parsed.category)) ? parsed.category : "ai"),
+          category: forcedCategory || (ALLOWED_CATEGORIES.has(String(parsed.category)) ? parsed.category : "world-tech"),
           sourceUrl: check.normalized,
           modelUsed: chosenModel,
           styleUsed: chosenStyle,
@@ -263,7 +285,7 @@ ${forcedCategory ? `دسته‌بندی پیشنهادی: ${forcedCategory}` : "
       const sanitizedOptionalUrl = url ? isPrivateOrBlockedHostname(String(url)) : null;
 
       const prompt = `متن زیر یک مقاله یا خبر خارجی است. آن را به فارسی حرفه‌ای و ساختارمند برای نشریه ویراگستر ترجمه و ویراستاری کنید:
-${forcedCategory ? `دسته‌بندی پیشنهادی: ${forcedCategory}` : "بهترین دسته‌بندی را میان ai, datacenter, it, business, growth انتخاب کنید."}
+${forcedCategory ? `دسته‌بندی پیشنهادی: ${forcedCategory}` : "بهترین دسته‌بندی را میان iran-tech, world-tech, datacenter-network, management, personal-growth, caricature, entertainment, editorial, editors-pick, success-story انتخاب کنید."}
 
 --- متن اصلی ---
 ${cleanedText}`;
@@ -290,7 +312,7 @@ ${cleanedText}`;
       return res.json({
         article: {
           ...parsed,
-          category: forcedCategory || (ALLOWED_CATEGORIES.has(String(parsed.category)) ? parsed.category : "ai"),
+          category: forcedCategory || (ALLOWED_CATEGORIES.has(String(parsed.category)) ? parsed.category : "world-tech"),
           sourceUrl: sanitizedOptionalUrl?.ok ? sanitizedOptionalUrl.normalized : "",
           modelUsed: chosenModel,
           styleUsed: chosenStyle,

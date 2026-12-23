@@ -1,4 +1,14 @@
-export type CategoryId = "ai" | "datacenter" | "it" | "business" | "growth";
+export type CategoryId =
+  | "iran-tech"
+  | "world-tech"
+  | "datacenter-network"
+  | "management"
+  | "personal-growth"
+  | "caricature"
+  | "entertainment"
+  | "editorial"
+  | "editors-pick"
+  | "success-story";
 
 export type ProductCategoryId = "all" | "tech-books" | "business-books" | "growth-books" | "cultural-goods";
 
@@ -6,6 +16,7 @@ export type RouteView =
   | "home"
   | "tech"
   | "business"
+  | "category"
   | "store"
   | "translator"
   | "article";

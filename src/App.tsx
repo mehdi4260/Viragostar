@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { INITIAL_ARTICLES } from "./data/articles";
 import { PRODUCTS } from "./data/products";
-import type { Article, CartItem, OrderRecord, Product, RouteView } from "./types";
+import type { Article, CartItem, CategoryId, OrderRecord, Product, RouteView } from "./types";
 import { Header } from "./components/Header";
 import { Footer } from "./components/Footer";
 import { HomeView } from "./components/HomeView";
@@ -20,6 +20,35 @@ const STORAGE_KEYS = {
   translations: "viragostar_translations",
 };
 
+const LEGACY_CATEGORY_MAP: Record<string, CategoryId> = {
+  ai: "world-tech",
+  it: "world-tech",
+  datacenter: "datacenter-network",
+  business: "management",
+  growth: "personal-growth",
+};
+
+const VALID_CATEGORIES = new Set<CategoryId>([
+  "iran-tech",
+  "world-tech",
+  "datacenter-network",
+  "management",
+  "personal-growth",
+  "caricature",
+  "entertainment",
+  "editorial",
+  "editors-pick",
+  "success-story",
+]);
+
+function normalizeSavedTranslations(items: Article[]): Article[] {
+  return items.map((item) => {
+    if (VALID_CATEGORIES.has(item.category)) return item;
+    const mapped = LEGACY_CATEGORY_MAP[String(item.category)] ?? "world-tech";
+    return { ...item, category: mapped };
+  });
+}
+
 function readJsonStorage<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -32,6 +61,7 @@ function readJsonStorage<T>(key: string, fallback: T): T {
 export default function App() {
   const [route, setRoute] = useState<RouteView>("home");
   const [previousRoute, setPreviousRoute] = useState<RouteView>("home");
+  const [selectedCategory, setSelectedCategory] = useState<"all" | CategoryId>("all");
   const [activeArticleId, setActiveArticleId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -43,7 +73,7 @@ export default function App() {
   });
 
   const [translatedArticles, setTranslatedArticles] = useState<Article[]>(() =>
-    readJsonStorage<Article[]>(STORAGE_KEYS.translations, [])
+    normalizeSavedTranslations(readJsonStorage<Article[]>(STORAGE_KEYS.translations, []))
   );
   const [cart, setCart] = useState<CartItem[]>(() =>
     readJsonStorage<CartItem[]>(STORAGE_KEYS.cart, [])
@@ -112,7 +142,16 @@ export default function App() {
   };
 
   const navigate = (next: RouteView) => {
+    if (next === "tech" || next === "business") {
+      setSelectedCategory("all");
+    }
     setRoute(next);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleOpenCategory = (cat: CategoryId) => {
+    setSelectedCategory(cat);
+    setRoute("category");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -188,7 +227,9 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-white text-[#0A0B0E] dark:bg-[#090C0E] dark:text-[#F4F6F6]">
       <Header
         activeRoute={route}
+        activeCategory={selectedCategory}
         onNavigate={navigate}
+        onOpenCategory={handleOpenCategory}
         cartCount={cartCount}
         onOpenCart={() => setCartOpen(true)}
       />
@@ -203,6 +244,7 @@ export default function App() {
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             onOpenArticle={handleOpenArticle}
+            onOpenCategory={handleOpenCategory}
             onNavigate={navigate}
             onSelectProduct={(product) => {
               setSelectedProduct(product);
@@ -212,9 +254,10 @@ export default function App() {
           />
         )}
 
-        {(route === "tech" || route === "business") && (
+        {(route === "tech" || route === "business" || route === "category") && (
           <CategoryView
-            section={route}
+            mode={route === "category" ? "all" : route}
+            initialCategory={selectedCategory}
             articles={allArticles}
             onOpenArticle={handleOpenArticle}
           />
@@ -251,7 +294,7 @@ export default function App() {
         )}
       </main>
 
-      <Footer onNavigate={navigate} />
+      <Footer onNavigate={navigate} onOpenCategory={handleOpenCategory} />
 
       <CartDrawer
         open={cartOpen}
