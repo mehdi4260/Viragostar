@@ -1,0 +1,6 @@
+{
+  "name": "نشریه ویراگستر",
+  "description": "نشریه تخصصی فناوری اطلاعات، دیتاسنتر، هوش مصنوعی، مدیریت کسب‌وکار و توسعه فردی به همراه فروشگاه کتاب، کالاهای فرهنگی و استودیوی ترجمه هوشمند مقالات خارجی.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
