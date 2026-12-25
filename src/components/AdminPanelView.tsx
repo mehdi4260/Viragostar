@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, FormEvent } from "react";
 import {
   Activity,
+  AlertCircle,
   ArrowRight,
   BookOpen,
   Check,
@@ -104,6 +105,8 @@ const PRODUCT_CATEGORY_OPTIONS: Array<{ id: Exclude<ProductCategoryId, "all">; l
 
 export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewProps) {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [statusError, setStatusError] = useState("");
   const [token, setToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AdminUserPublic | null>(null);
   const [authError, setAuthError] = useState("");
@@ -228,12 +231,41 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
     [token]
   );
 
-  useEffect(() => {
-    fetch("/api/admin/auth/status")
-      .then((r) => r.json())
-      .then((data: AuthStatus) => setAuthStatus(data))
-      .catch(() => setAuthError("خطا در اتصال به سرور مدیریت."));
+  const checkAuthStatus = useCallback(async () => {
+    setStatusLoading(true);
+    setStatusError("");
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch("/api/admin/auth/status", {
+        signal: controller.signal,
+        headers: { Accept: "application/json" },
+      });
+      const contentType = res.headers.get("content-type") || "";
+      if (!res.ok || !contentType.includes("application/json")) {
+        throw new Error(
+          "سرور بک‌اند مدیریت روی این آدرس در دسترس نیست. اگر سایت روی هاست استاتیک مثل Vercel منتشر شده، سرویس Node.js (فایل server.ts) اجرا نمی‌شود."
+        );
+      }
+      const data: AuthStatus = await res.json();
+      setAuthStatus(data);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setStatusError("پاسخ سرور مدیریت بیش از حد طول کشید. لطفاً دوباره تلاش کنید.");
+      } else if (err instanceof Error && err.message) {
+        setStatusError(err.message);
+      } else {
+        setStatusError("خطا در اتصال به سرور مدیریت. لطفاً اتصال اینترنت یا سرور را بررسی کنید.");
+      }
+    } finally {
+      window.clearTimeout(timer);
+      setStatusLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void checkAuthStatus();
+  }, [checkAuthStatus]);
 
   const loadTabData = useCallback(
     async (tab: AdminTab, role: AdminRole) => {
@@ -756,8 +788,34 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
             </button>
           </div>
 
-          {!authStatus ? (
+          {statusLoading ? (
             <p className="text-sm text-neutral-400 py-8 text-center">در حال بررسی وضعیت کنترل‌پنل...</p>
+          ) : !authStatus ? (
+            <div className="space-y-4 py-4 text-center">
+              <div className="w-11 h-11 rounded-full bg-[#B1005D]/20 text-[#F07AB4] mx-auto flex items-center justify-center">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <h2 className="text-base font-bold text-white">عدم دسترسی به سرور مدیریت</h2>
+              <p className="text-xs leading-6 text-neutral-400">
+                {statusError || "پاسخی از سرور مدیریت دریافت نشد."}
+              </p>
+              <div className="flex items-center justify-center gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => void checkAuthStatus()}
+                  className="px-4 py-2 rounded-lg bg-[#2DBDB6] hover:bg-[#3BD1C9] text-[#090C0E] text-xs font-bold cursor-pointer"
+                >
+                  تلاش مجدد
+                </button>
+                <button
+                  type="button"
+                  onClick={onBackToSite}
+                  className="px-4 py-2 rounded-lg border border-neutral-700 hover:border-neutral-500 text-neutral-300 text-xs font-semibold cursor-pointer"
+                >
+                  بازگشت به سایت
+                </button>
+              </div>
+            </div>
           ) : authStatus.setupRequired ? (
             <form onSubmit={handleSetup} className="space-y-4">
               <div className="flex items-center gap-2 text-[#3BD1C9] mb-1">
