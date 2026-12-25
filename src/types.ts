@@ -16,7 +16,19 @@ export type RouteView =
   | "home"
   | "category"
   | "store"
-  | "article";
+  | "article"
+  | "admin";
+
+export type AdminRole = "super_admin" | "editor" | "store_manager";
+
+export type OrderStatus =
+  | "awaiting_payment"
+  | "paid"
+  | "processing"
+  | "shipped"
+  | "delivered"
+  | "cancelled"
+  | "failed";
 
 export interface ArticleBlock {
   type: "paragraph" | "heading" | "quote";
@@ -35,9 +47,11 @@ export interface Article {
   imageCaption?: string;
   accentTone?: string;
   featured?: boolean;
+  status?: "published" | "draft";
   summary: string;
   keyTakeaways: string[];
   content: ArticleBlock[];
+  updatedAt?: string;
 }
 
 export interface Product {
@@ -57,6 +71,7 @@ export interface Product {
   synopsis: string;
   specs: Array<{ label: string; value: string }>;
   featured?: boolean;
+  active?: boolean;
 }
 
 export interface CartItem {
@@ -89,5 +104,54 @@ export interface OrderRecord {
     postalCode: string;
   };
   paidAt: string;
-  status: "paid" | "failed";
+  createdAt?: string;
+  status: OrderStatus;
+}
+
+export interface DiscountCode {
+  code: string;
+  rate: number;
+  active: boolean;
+  description?: string;
+  usedCount: number;
+  createdAt: string;
+}
+
+export interface NewsletterSubscriber {
+  email: string;
+  subscribedAt: string;
+}
+
+export interface SiteSettings {
+  siteTitle: string;
+  tagline: string;
+  announcement: string;
+  freeShippingThreshold: number;
+  expressShippingCost: number;
+  courierShippingCost: number;
+  newsletterEnabled: boolean;
+  contactEmail: string;
+  contactPhone: string;
+  footerCopyright: string;
+}
+
+export interface AdminUserPublic {
+  id: string;
+  name: string;
+  email: string;
+  role: AdminRole;
+  active: boolean;
+  createdAt: string;
+  lastLoginAt?: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  actorName: string;
+  actorEmail: string;
+  actorRole: AdminRole;
+  action: string;
+  target: string;
+  details: string;
+  createdAt: string;
 }

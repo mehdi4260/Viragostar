@@ -105,7 +105,19 @@ export function StoreView({
                     </span>
                     <span className="mx-2 text-neutral-400">·</span>
                     <span className="text-xs text-neutral-600 dark:text-neutral-400">
-                      {ord.status === "paid" ? "پرداخت موفق (درگاه آزمایشی)" : "پرداخت ناموفق"}
+                      {ord.status === "paid"
+                        ? "پرداخت موفق (درگاه آزمایشی)"
+                        : ord.status === "processing"
+                          ? "در حال آماده‌سازی"
+                          : ord.status === "shipped"
+                            ? "ارسال‌شده"
+                            : ord.status === "delivered"
+                              ? "تحویل‌داده‌شده"
+                              : ord.status === "cancelled"
+                                ? "لغوشده"
+                                : ord.status === "awaiting_payment"
+                                  ? "در انتظار پرداخت"
+                                  : "پرداخت ناموفق"}
                     </span>
                     <span className="mx-2 text-neutral-400">·</span>
                     <span className="text-xs text-neutral-500">{ord.customer.city}</span>

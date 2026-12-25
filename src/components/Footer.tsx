@@ -1,18 +1,19 @@
 import { useState, FormEvent } from "react";
-import type { CategoryId, RouteView } from "../types";
+import type { CategoryId, RouteView, SiteSettings } from "../types";
 import { ALL_CATEGORIES, CATEGORY_LABELS } from "../utils/format";
 
 interface FooterProps {
+  settings?: SiteSettings;
   onNavigate: (route: RouteView) => void;
   onOpenCategory: (category: CategoryId) => void;
 }
 
-export function Footer({ onNavigate, onOpenCategory }: FooterProps) {
+export function Footer({ settings, onNavigate, onOpenCategory }: FooterProps) {
   const [email, setEmail] = useState("");
-  const [status, setStatus] = useState<"idle" | "error" | "subscribed">("idle");
+  const [status, setStatus] = useState<"idle" | "loading" | "error" | "subscribed">("idle");
   const [feedback, setFeedback] = useState("");
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const cleaned = email.trim();
     if (!cleaned || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
@@ -20,17 +21,26 @@ export function Footer({ onNavigate, onOpenCategory }: FooterProps) {
       setFeedback("لطفاً یک نشانی ایمیل معتبر وارد کنید.");
       return;
     }
+    setStatus("loading");
     try {
-      const existing = JSON.parse(localStorage.getItem("viragostar_newsletter") || "[]");
-      if (Array.isArray(existing) && !existing.includes(cleaned)) {
-        localStorage.setItem("viragostar_newsletter", JSON.stringify([...existing, cleaned]));
+      const res = await fetch("/api/newsletter", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleaned }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus("error");
+        setFeedback(data?.error || "ثبت ایمیل با خطا مواجه شد.");
+        return;
       }
+      setStatus("subscribed");
+      setFeedback(data?.message || "ایمیل شما با موفقیت در خبرنامه هفتگی ویراگستر ثبت شد.");
+      setEmail("");
     } catch {
-      // Ignore storage quota issues
+      setStatus("error");
+      setFeedback("ارتباط با سرور خبرنامه برقرار نشد.");
     }
-    setStatus("subscribed");
-    setFeedback("ایمیل شما با موفقیت در خبرنامه هفتگی ویراگستر ثبت شد.");
-    setEmail("");
   };
 
   return (
@@ -51,9 +61,14 @@ export function Footer({ onNavigate, onOpenCategory }: FooterProps) {
               />
             </button>
             <p className="mt-4 text-sm leading-7 text-neutral-400 max-w-md">
-              نشریه تخصصی فناوری اطلاعات، دیتاسنتر و شبکه، هوش مصنوعی، مدیریت کسب‌وکار و توسعه فردی؛
-              همراه با فروشگاه کتاب‌های منتخب و کالاهای فرهنگی برای ذهن‌های کنجکاو.
+              {settings?.tagline ||
+                "نشریه تخصصی فناوری اطلاعات، دیتاسنتر و شبکه، هوش مصنوعی، مدیریت کسب‌وکار و توسعه فردی؛ همراه با فروشگاه کتاب‌های منتخب و کالاهای فرهنگی."}
             </p>
+            {(settings?.contactEmail || settings?.contactPhone) && (
+              <p className="mt-3 text-xs text-neutral-500 font-mono-tabular" dir="ltr">
+                {[settings.contactEmail, settings.contactPhone].filter(Boolean).join(" · ")}
+              </p>
+            )}
           </div>
 
           <div className="md:col-span-5">
@@ -75,50 +90,63 @@ export function Footer({ onNavigate, onOpenCategory }: FooterProps) {
               <button type="button" onClick={() => onNavigate("store")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
                 فروشگاه کتاب
               </button>
+              <span className="text-neutral-700">·</span>
+              <button type="button" onClick={() => onNavigate("admin")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
+                پنل مدیریت
+              </button>
             </div>
           </div>
 
           <div className="md:col-span-3">
             <h4 className="text-sm font-bold text-white mb-4">خبرنامه تحریریه</h4>
-            <p className="text-xs leading-6 text-neutral-400 mb-3">
-              خلاصه هفتگی مهم‌ترین تحلیل‌های هوش مصنوعی، دیتاسنتر و معرفی کتاب‌های تازه.
-            </p>
-            <form onSubmit={handleSubmit} className="flex flex-col gap-2">
-              <div className="flex gap-2">
-                <input
-                  type="email"
-                  dir="ltr"
-                  value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    if (status !== "idle") setStatus("idle");
-                  }}
-                  placeholder="name@example.com"
-                  className="flex-1 min-w-0 px-3 py-2 text-sm rounded-md border border-neutral-700 bg-[#14181D] text-white placeholder:text-neutral-500"
-                  aria-label="ایمیل برای عضویت در خبرنامه"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-bold rounded-md bg-[#B1005D] text-white hover:bg-[#8E004A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  عضویت
-                </button>
-              </div>
-              {status !== "idle" && (
-                <p
-                  className={`text-xs ${
-                    status === "error" ? "text-[#F07AB4]" : "text-[#3BD1C9]"
-                  }`}
-                >
-                  {feedback}
+            {settings?.newsletterEnabled === false ? (
+              <p className="text-xs leading-6 text-neutral-500">
+                عضویت در خبرنامه موقتاً غیرفعال است.
+              </p>
+            ) : (
+              <>
+                <p className="text-xs leading-6 text-neutral-400 mb-3">
+                  خلاصه هفتگی مهم‌ترین تحلیل‌های هوش مصنوعی، دیتاسنتر و معرفی کتاب‌های تازه.
                 </p>
-              )}
-            </form>
+                <form onSubmit={handleSubmit} className="flex flex-col gap-2">
+                  <div className="flex gap-2">
+                    <input
+                      type="email"
+                      dir="ltr"
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        if (status !== "idle" && status !== "loading") setStatus("idle");
+                      }}
+                      placeholder="name@example.com"
+                      className="flex-1 min-w-0 px-3 py-2 text-sm rounded-md border border-neutral-700 bg-[#14181D] text-white placeholder:text-neutral-500"
+                      aria-label="ایمیل برای عضویت در خبرنامه"
+                    />
+                    <button
+                      type="submit"
+                      disabled={status === "loading"}
+                      className="px-4 py-2 text-xs font-bold rounded-md bg-[#B1005D] text-white hover:bg-[#8E004A] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                    >
+                      عضویت
+                    </button>
+                  </div>
+                  {status !== "idle" && status !== "loading" && (
+                    <p
+                      className={`text-xs ${
+                        status === "error" ? "text-[#F07AB4]" : "text-[#3BD1C9]"
+                      }`}
+                    >
+                      {feedback}
+                    </p>
+                  )}
+                </form>
+              </>
+            )}
           </div>
         </div>
 
         <div className="mt-12 pt-6 border-t border-neutral-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-neutral-500">
-          <p>© ۱۴۰۵ نشریه ویراگستر. تمامی حقوق مادی و معنوی برای تحریریه و انتشارات ویراگستر محفوظ است.</p>
+          <p>{settings?.footerCopyright || "© ۱۴۰۵ نشریه ویراگستر. تمامی حقوق مادی و معنوی برای تحریریه و انتشارات ویراگستر محفوظ است."}</p>
           <p>تهران · فناوری اطلاعات، دیتاسنتر، هوش مصنوعی و کتاب</p>
         </div>
       </div>

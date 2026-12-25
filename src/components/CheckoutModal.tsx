@@ -7,6 +7,8 @@ interface CheckoutModalProps {
   open: boolean;
   items: CartItem[];
   discountCode: string;
+  expressShippingCost?: number;
+  courierShippingCost?: number;
   onClose: () => void;
   onOrderComplete: (order: OrderRecord) => void;
 }
@@ -37,6 +39,8 @@ export function CheckoutModal({
   open,
   items,
   discountCode,
+  expressShippingCost = 55000,
+  courierShippingCost = 85000,
   onClose,
   onOrderComplete,
 }: CheckoutModalProps) {
@@ -99,32 +103,45 @@ export function CheckoutModal({
     }
   };
 
-  const handleBankPayment = (outcome: "paid" | "failed") => {
+  const handleBankPayment = async (outcome: "paid" | "failed") => {
     if (!session) return;
     if (outcome === "paid" && otp.trim().length < 4) {
       setError("لطفاً رمز پویا (حداقل ۴ رقم آزمایشی) را وارد کنید.");
       return;
     }
     setError("");
-    const completed: OrderRecord = {
-      orderId: session.orderId,
-      refId: session.refId,
-      gateway: session.gateway,
-      subtotal: session.subtotal,
-      discountCode: session.discountCode,
-      discountAmount: session.discountAmount,
-      shippingCost: session.shippingCost,
-      shippingMethod: session.shippingMethod,
-      totalAmount: session.totalAmount,
-      items: session.items,
-      customer: session.customer,
-      paidAt: new Date().toLocaleDateString("fa-IR"),
-      status: outcome,
-    };
-    setFinalOrder(completed);
-    setStep("receipt");
-    if (outcome === "paid") {
-      onOrderComplete(completed);
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/orders/${encodeURIComponent(session.orderId)}/confirm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ outcome }),
+      });
+      const data = await res.json();
+      const confirmed: OrderRecord = data?.order ?? {
+        orderId: session.orderId,
+        refId: session.refId,
+        gateway: session.gateway,
+        subtotal: session.subtotal,
+        discountCode: session.discountCode,
+        discountAmount: session.discountAmount,
+        shippingCost: session.shippingCost,
+        shippingMethod: session.shippingMethod,
+        totalAmount: session.totalAmount,
+        items: session.items,
+        customer: session.customer,
+        paidAt: new Date().toLocaleDateString("fa-IR"),
+        status: outcome,
+      };
+      setFinalOrder(confirmed);
+      setStep("receipt");
+      if (outcome === "paid") {
+        onOrderComplete(confirmed);
+      }
+    } catch {
+      setError("ارتباط با سرور تأیید پرداخت برقرار نشد.");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -233,7 +250,7 @@ export function CheckoutModal({
                     }`}
                   >
                     <span className="block font-bold text-[#111827] dark:text-white">پست پیشتاز ویژه</span>
-                    <span className="block mt-1 text-neutral-500">۲ تا ۴ روز کاری · ۵۵٬۰۰۰ تومان</span>
+                    <span className="block mt-1 text-neutral-500">۲ تا ۴ روز کاری · {formatToman(expressShippingCost)}</span>
                   </button>
                   <button
                     type="button"
@@ -245,7 +262,7 @@ export function CheckoutModal({
                     }`}
                   >
                     <span className="block font-bold text-[#111827] dark:text-white">پیک اختصاصی ویراگستر</span>
-                    <span className="block mt-1 text-neutral-500">تحویل همان‌روز تهران · ۸۵٬۰۰۰ تومان</span>
+                    <span className="block mt-1 text-neutral-500">تحویل همان‌روز تهران · {formatToman(courierShippingCost)}</span>
                   </button>
                 </div>
               </div>

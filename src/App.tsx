@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { INITIAL_ARTICLES } from "./data/articles";
-import { PRODUCTS } from "./data/products";
-import type { Article, CartItem, CategoryId, OrderRecord, Product, RouteView } from "./types";
+import { PRODUCTS as INITIAL_PRODUCTS } from "./data/products";
+import type { Article, CartItem, CategoryId, OrderRecord, Product, RouteView, SiteSettings } from "./types";
 import { Header } from "./components/Header";
 import { Footer } from "./components/Footer";
 import { HomeView } from "./components/HomeView";
@@ -10,6 +10,7 @@ import { ArticleReaderView } from "./components/ArticleReaderView";
 import { StoreView } from "./components/StoreView";
 import { CartDrawer } from "./components/CartDrawer";
 import { CheckoutModal } from "./components/CheckoutModal";
+import { AdminPanelView } from "./components/AdminPanelView";
 
 const STORAGE_KEYS = {
   theme: "viragostar_theme",
@@ -41,6 +42,11 @@ export default function App() {
     }
   });
 
+  // Live backend-hydrated data (with initial bundled fallback for fast paint)
+  const [articles, setArticles] = useState<Article[]>(INITIAL_ARTICLES);
+  const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [settings, setSettings] = useState<SiteSettings | undefined>(undefined);
+
   const [cart, setCart] = useState<CartItem[]>(() =>
     readJsonStorage<CartItem[]>(STORAGE_KEYS.cart, [])
   );
@@ -57,7 +63,22 @@ export default function App() {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const allArticles = INITIAL_ARTICLES;
+  const fetchBootstrap = useCallback(async () => {
+    try {
+      const res = await fetch("/api/bootstrap");
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.articles)) setArticles(data.articles);
+      if (Array.isArray(data.products)) setProducts(data.products);
+      if (data.settings) setSettings(data.settings);
+    } catch {
+      // Keep bundled fallback data if server unreachable
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchBootstrap();
+  }, [fetchBootstrap]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
@@ -121,6 +142,10 @@ export default function App() {
   };
 
   const handleAddToCart = (product: Product, quantity = 1) => {
+    if (product.stock <= 0) {
+      showToast("موجودی این کالا به اتمام رسیده است.");
+      return;
+    }
     setCart((prev) => {
       const existing = prev.find((i) => i.productId === product.id);
       if (existing) {
@@ -136,7 +161,7 @@ export default function App() {
   };
 
   const handleUpdateCartQty = (productId: string, delta: number) => {
-    const product = PRODUCTS.find((p) => p.id === productId);
+    const product = products.find((p) => p.id === productId);
     const maxStock = product?.stock ?? 20;
     setCart((prev) =>
       prev
@@ -161,15 +186,32 @@ export default function App() {
     setOrders((prev) => [order, ...prev]);
     setCart([]);
     setDiscountCode("");
+    // Refresh live stock counts from backend
+    fetchBootstrap();
   };
 
+  if (route === "admin") {
+    return (
+      <AdminPanelView
+        onBackToSite={() => navigate("home")}
+        onDataChanged={fetchBootstrap}
+      />
+    );
+  }
+
   const activeArticle =
-    allArticles.find((a) => a.id === activeArticleId) ?? allArticles[0];
-  const relatedArticles = allArticles.filter((a) => a.id !== activeArticle?.id);
+    articles.find((a) => a.id === activeArticleId) ?? articles[0];
+  const relatedArticles = articles.filter((a) => a.id !== activeArticle?.id);
   const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#0A0B0E] dark:bg-[#090C0E] dark:text-[#F4F6F6]">
+      {settings?.announcement && (
+        <div className="bg-[#B1005D] text-white text-xs font-semibold py-2 px-4 text-center">
+          {settings.announcement}
+        </div>
+      )}
+
       <Header
         activeRoute={route}
         activeCategory={selectedCategory}
@@ -182,8 +224,8 @@ export default function App() {
       <main className="flex-1">
         {route === "home" && (
           <HomeView
-            articles={allArticles}
-            products={PRODUCTS}
+            articles={articles}
+            products={products}
             darkMode={darkMode}
             onToggleDarkMode={() => setDarkMode((v) => !v)}
             searchQuery={searchQuery}
@@ -202,7 +244,7 @@ export default function App() {
         {route === "category" && (
           <CategoryView
             initialCategory={selectedCategory}
-            articles={allArticles}
+            articles={articles}
             onOpenArticle={handleOpenArticle}
           />
         )}
@@ -220,7 +262,7 @@ export default function App() {
 
         {route === "store" && (
           <StoreView
-            products={PRODUCTS}
+            products={products}
             selectedProduct={selectedProduct}
             onSelectProduct={setSelectedProduct}
             onAddToCart={handleAddToCart}
@@ -229,13 +271,14 @@ export default function App() {
         )}
       </main>
 
-      <Footer onNavigate={navigate} onOpenCategory={handleOpenCategory} />
+      <Footer settings={settings} onNavigate={navigate} onOpenCategory={handleOpenCategory} />
 
       <CartDrawer
         open={cartOpen}
         items={cart}
-        products={PRODUCTS}
+        products={products}
         discountCode={discountCode}
+        freeShippingThreshold={settings?.freeShippingThreshold}
         onDiscountCodeChange={setDiscountCode}
         onClose={() => setCartOpen(false)}
         onUpdateQty={handleUpdateCartQty}
@@ -250,6 +293,8 @@ export default function App() {
         open={checkoutOpen}
         items={cart}
         discountCode={discountCode}
+        expressShippingCost={settings?.expressShippingCost}
+        courierShippingCost={settings?.courierShippingCost}
         onClose={() => setCheckoutOpen(false)}
         onOrderComplete={handleOrderComplete}
       />

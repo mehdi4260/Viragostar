@@ -10,6 +10,7 @@ interface CartDrawerProps {
   items: CartItem[];
   products: Product[];
   discountCode: string;
+  freeShippingThreshold?: number;
   onDiscountCodeChange: (code: string) => void;
   onClose: () => void;
   onUpdateQty: (productId: string, delta: number) => void;
@@ -17,17 +18,12 @@ interface CartDrawerProps {
   onProceedToCheckout: () => void;
 }
 
-const FREE_SHIPPING_THRESHOLD = 1200000;
-const DISCOUNT_RATES: Record<string, number> = {
-  VIRA10: 0.1,
-  KETAB15: 0.15,
-};
-
 export function CartDrawer({
   open,
   items,
   products,
   discountCode,
+  freeShippingThreshold = 1200000,
   onDiscountCodeChange,
   onClose,
   onUpdateQty,
@@ -35,7 +31,9 @@ export function CartDrawer({
   onProceedToCheckout,
 }: CartDrawerProps) {
   const [couponInput, setCouponInput] = useState(discountCode);
+  const [appliedRate, setAppliedRate] = useState(0);
   const [couponMessage, setCouponMessage] = useState("");
+  const [checkingCoupon, setCheckingCoupon] = useState(false);
 
   if (!open) return null;
 
@@ -48,25 +46,44 @@ export function CartDrawer({
     .filter(Boolean) as Array<{ productId: string; quantity: number; product: Product; lineTotal: number }>;
 
   const subtotal = detailedItems.reduce((sum, item) => sum + item.lineTotal, 0);
-  const discountRate = DISCOUNT_RATES[discountCode.toUpperCase()] ?? 0;
+  const discountRate = discountCode ? appliedRate : 0;
   const discountAmount = Math.round(subtotal * discountRate);
   const afterDiscount = Math.max(0, subtotal - discountAmount);
-  const remainingForFreeShipping = Math.max(0, FREE_SHIPPING_THRESHOLD - afterDiscount);
-  const shippingProgress = Math.min(100, (afterDiscount / FREE_SHIPPING_THRESHOLD) * 100);
+  const threshold = Math.max(1, freeShippingThreshold);
+  const remainingForFreeShipping = Math.max(0, freeShippingThreshold - afterDiscount);
+  const shippingProgress = Math.min(100, (afterDiscount / threshold) * 100);
 
-  const handleApplyCoupon = () => {
+  const handleApplyCoupon = async () => {
     const normalized = couponInput.trim().toUpperCase();
     if (!normalized) {
       onDiscountCodeChange("");
+      setAppliedRate(0);
       setCouponMessage("");
       return;
     }
-    if (DISCOUNT_RATES[normalized]) {
-      onDiscountCodeChange(normalized);
-      setCouponMessage(`کد تخفیف ${normalized} (${toPersianDigits(DISCOUNT_RATES[normalized] * 100)}٪) اعمال شد.`);
-    } else {
-      onDiscountCodeChange("");
-      setCouponMessage("کد تخفیف معتبر نیست. می‌توانید VIRA10 را امتحان کنید.");
+    setCheckingCoupon(true);
+    try {
+      const res = await fetch("/api/discounts/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: normalized }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.valid) {
+        onDiscountCodeChange("");
+        setAppliedRate(0);
+        setCouponMessage(data?.error || "کد تخفیف معتبر نیست.");
+        return;
+      }
+      onDiscountCodeChange(data.code);
+      setAppliedRate(Number(data.rate) || 0);
+      setCouponMessage(
+        `کد تخفیف ${data.code} (${toPersianDigits(Math.round(Number(data.rate) * 100))}٪) اعمال شد.`
+      );
+    } catch {
+      setCouponMessage("خطا در بررسی کد تخفیف.");
+    } finally {
+      setCheckingCoupon(false);
     }
   };
 
@@ -207,9 +224,10 @@ export function CartDrawer({
                   <button
                     type="button"
                     onClick={handleApplyCoupon}
-                    className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-neutral-300 dark:border-neutral-600 text-[#111827] dark:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                    disabled={checkingCoupon}
+                    className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-neutral-300 dark:border-neutral-600 text-[#111827] dark:text-white hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer disabled:opacity-60"
                   >
-                    اعمال
+                    {checkingCoupon ? "..." : "اعمال"}
                   </button>
                 </div>
                 {couponMessage && (
