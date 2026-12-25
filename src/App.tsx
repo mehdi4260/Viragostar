@@ -10,44 +10,13 @@ import { ArticleReaderView } from "./components/ArticleReaderView";
 import { StoreView } from "./components/StoreView";
 import { CartDrawer } from "./components/CartDrawer";
 import { CheckoutModal } from "./components/CheckoutModal";
-import { TranslatorStudioView } from "./components/TranslatorStudioView";
 
 const STORAGE_KEYS = {
   theme: "viragostar_theme",
   cart: "viragostar_cart",
   orders: "viragostar_orders",
   bookmarks: "viragostar_bookmarks",
-  translations: "viragostar_translations",
 };
-
-const LEGACY_CATEGORY_MAP: Record<string, CategoryId> = {
-  ai: "world-tech",
-  it: "world-tech",
-  datacenter: "datacenter-network",
-  business: "management",
-  growth: "personal-growth",
-};
-
-const VALID_CATEGORIES = new Set<CategoryId>([
-  "iran-tech",
-  "world-tech",
-  "datacenter-network",
-  "management",
-  "personal-growth",
-  "caricature",
-  "entertainment",
-  "editorial",
-  "editors-pick",
-  "success-story",
-]);
-
-function normalizeSavedTranslations(items: Article[]): Article[] {
-  return items.map((item) => {
-    if (VALID_CATEGORIES.has(item.category)) return item;
-    const mapped = LEGACY_CATEGORY_MAP[String(item.category)] ?? "world-tech";
-    return { ...item, category: mapped };
-  });
-}
 
 function readJsonStorage<T>(key: string, fallback: T): T {
   try {
@@ -72,9 +41,6 @@ export default function App() {
     }
   });
 
-  const [translatedArticles, setTranslatedArticles] = useState<Article[]>(() =>
-    normalizeSavedTranslations(readJsonStorage<Article[]>(STORAGE_KEYS.translations, []))
-  );
   const [cart, setCart] = useState<CartItem[]>(() =>
     readJsonStorage<CartItem[]>(STORAGE_KEYS.cart, [])
   );
@@ -91,7 +57,7 @@ export default function App() {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const allArticles = [...translatedArticles, ...INITIAL_ARTICLES];
+  const allArticles = INITIAL_ARTICLES;
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
@@ -126,14 +92,6 @@ export default function App() {
     }
   }, [bookmarks]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.translations, JSON.stringify(translatedArticles));
-    } catch {
-      // Ignore storage errors
-    }
-  }, [translatedArticles]);
-
   const showToast = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
@@ -142,7 +100,7 @@ export default function App() {
   };
 
   const navigate = (next: RouteView) => {
-    if (next === "tech" || next === "business") {
+    if (next === "category") {
       setSelectedCategory("all");
     }
     setRoute(next);
@@ -205,19 +163,6 @@ export default function App() {
     setDiscountCode("");
   };
 
-  const handlePublishTranslation = (article: Article) => {
-    setTranslatedArticles((prev) => [article, ...prev]);
-    showToast("مقاله ترجمه‌شده در صفحه نخست ویراگستر منتشر شد.");
-  };
-
-  const handleDeleteTranslation = (id: string) => {
-    setTranslatedArticles((prev) => prev.filter((a) => a.id !== id));
-    if (activeArticleId === id) {
-      setActiveArticleId(null);
-      setRoute("translator");
-    }
-  };
-
   const activeArticle =
     allArticles.find((a) => a.id === activeArticleId) ?? allArticles[0];
   const relatedArticles = allArticles.filter((a) => a.id !== activeArticle?.id);
@@ -254,9 +199,8 @@ export default function App() {
           />
         )}
 
-        {(route === "tech" || route === "business" || route === "category") && (
+        {route === "category" && (
           <CategoryView
-            mode={route === "category" ? "all" : route}
             initialCategory={selectedCategory}
             articles={allArticles}
             onOpenArticle={handleOpenArticle}
@@ -281,15 +225,6 @@ export default function App() {
             onSelectProduct={setSelectedProduct}
             onAddToCart={handleAddToCart}
             orders={orders}
-          />
-        )}
-
-        {route === "translator" && (
-          <TranslatorStudioView
-            publishedTranslations={translatedArticles}
-            onPublishArticle={handlePublishTranslation}
-            onDeleteTranslation={handleDeleteTranslation}
-            onOpenArticle={handleOpenArticle}
           />
         )}
       </main>

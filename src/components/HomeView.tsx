@@ -72,7 +72,7 @@ export function HomeView({
   const magazineCorner = visibleArticles.filter(
     (a) =>
       a.category === "editorial" ||
-      a.category === "editors-pick" ||
+      a.category === "quarterly-archive" ||
       a.category === "caricature" ||
       a.category === "entertainment"
   );
@@ -225,7 +225,7 @@ export function HomeView({
                     </h2>
                     <button
                       type="button"
-                      onClick={() => onNavigate("tech")}
+                      onClick={() => onNavigate("category")}
                       className="text-[11px] font-semibold text-[#3BD1C9] hover:text-white transition-colors cursor-pointer"
                     >
                       آرشیو کامل
@@ -256,14 +256,6 @@ export function HomeView({
                     ))}
                   </ol>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => onNavigate("translator")}
-                  className="mt-4 w-full py-2.5 px-3 rounded-md bg-[#B1005D] hover:bg-[#8E004A] text-white text-xs font-bold transition-colors cursor-pointer"
-                >
-                  ترجمه هوشمند مقاله خارجی
-                </button>
               </aside>
             </div>
           </section>
@@ -424,22 +416,22 @@ export function HomeView({
             </div>
           </section>
 
-          {/* SECTION 4: Magazine Corner — Editorial, Editor's Pick, Caricature & Entertainment */}
+          {/* SECTION 4: Editorial, Quarterly Archive, Caricature & Entertainment */}
           {magazineCorner.length > 0 && (
             <section className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-16">
               <div className="flex items-end justify-between pb-3.5 mb-7 border-b-2 border-[#0A0B0E] dark:border-neutral-700">
                 <div className="flex items-center gap-3">
                   <span className="w-2 h-6 bg-[#2DBDB6] rounded-xs hidden sm:block" aria-hidden="true" />
                   <h2 className="text-xl sm:text-2xl font-extrabold text-[#0A0B0E] dark:text-white">
-                    سرمقاله، انتخاب سردبیر، کاریکاتور و سرگرمی
+                    سرمقاله، آرشیو فصلنامه‌ها، کاریکاتور و سرگرمی
                   </h2>
                 </div>
                 <button
                   type="button"
-                  onClick={() => onOpenCategory("editorial")}
+                  onClick={() => onOpenCategory("quarterly-archive")}
                   className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#14827C] dark:text-[#3BD1C9] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <span>همه بخش‌های مجله</span>
+                  <span>مشاهده آرشیو فصلنامه‌ها</span>
                   <ArrowLeft className="w-4 h-4" />
                 </button>
               </div>
@@ -557,30 +549,6 @@ export function HomeView({
                   </article>
                 ))}
               </div>
-            </div>
-          </section>
-
-          {/* SECTION 6: Editorial AI Translator Callout */}
-          <section className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 pt-14 pb-4">
-            <div className="rounded-lg border border-neutral-200 dark:border-neutral-800 bg-[#F6F8F8] dark:bg-[#101519] px-6 sm:px-10 py-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
-              <div className="max-w-2xl">
-                <p className="text-xs font-bold text-[#14827C] dark:text-[#3BD1C9] mb-1.5">
-                  میز کار تحریریه هوشمند
-                </p>
-                <h2 className="text-xl sm:text-2xl font-extrabold text-[#0A0B0E] dark:text-white">
-                  مقالات تخصصی خارجی را در چند ثانیه دریافت، ترجمه و منتشر کنید
-                </h2>
-                <p className="mt-2 text-sm leading-7 text-neutral-600 dark:text-neutral-400">
-                  با اتصال به مدل‌های هوش مصنوعی، لینک یا متن مقالات بین‌المللی فناوری و مدیریت را با لحن دلخواه ترجمه و مستقیماً در دسته‌بندی‌های ده‌گانه ویراگستر منتشر کنید.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigate("translator")}
-                className="px-6 py-3 rounded-md bg-[#B1005D] hover:bg-[#8E004A] text-white text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-              >
-                ورود به مترجم هوشمند
-              </button>
             </div>
           </section>
         </>

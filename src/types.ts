@@ -7,18 +7,15 @@ export type CategoryId =
   | "caricature"
   | "entertainment"
   | "editorial"
-  | "editors-pick"
+  | "quarterly-archive"
   | "success-story";
 
 export type ProductCategoryId = "all" | "tech-books" | "business-books" | "growth-books" | "cultural-goods";
 
 export type RouteView =
   | "home"
-  | "tech"
-  | "business"
   | "category"
   | "store"
-  | "translator"
   | "article";
 
 export interface ArticleBlock {
@@ -38,13 +35,9 @@ export interface Article {
   imageCaption?: string;
   accentTone?: string;
   featured?: boolean;
-  isTranslated?: boolean;
-  sourceTitle?: string;
-  sourceUrl?: string;
   summary: string;
   keyTakeaways: string[];
   content: ArticleBlock[];
-  translationNotes?: string[];
 }
 
 export interface Product {

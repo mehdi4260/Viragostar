@@ -1,27 +1,11 @@
 import { useState, FormEvent } from "react";
 import type { CategoryId, RouteView } from "../types";
-import { CATEGORY_SHORT_LABELS } from "../utils/format";
+import { ALL_CATEGORIES, CATEGORY_LABELS } from "../utils/format";
 
 interface FooterProps {
   onNavigate: (route: RouteView) => void;
-  onOpenCategory?: (category: CategoryId) => void;
+  onOpenCategory: (category: CategoryId) => void;
 }
-
-const FOOTER_TECH_CATS: CategoryId[] = [
-  "iran-tech",
-  "world-tech",
-  "datacenter-network",
-  "management",
-  "personal-growth",
-];
-
-const FOOTER_MAG_CATS: CategoryId[] = [
-  "editorial",
-  "editors-pick",
-  "success-story",
-  "caricature",
-  "entertainment",
-];
 
 export function Footer({ onNavigate, onOpenCategory }: FooterProps) {
   const [email, setEmail] = useState("");
@@ -72,47 +56,26 @@ export function Footer({ onNavigate, onOpenCategory }: FooterProps) {
             </p>
           </div>
 
-          <div className="md:col-span-2">
-            <h4 className="text-sm font-bold text-white mb-4">فناوری و مدیریت</h4>
-            <ul className="space-y-2.5 text-sm text-neutral-400">
-              {FOOTER_TECH_CATS.map((cat) => (
+          <div className="md:col-span-5">
+            <h4 className="text-sm font-bold text-white mb-4">دسته‌بندی‌ها</h4>
+            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5 text-sm text-neutral-400">
+              {ALL_CATEGORIES.map((cat) => (
                 <li key={cat}>
                   <button
                     type="button"
-                    onClick={() => (onOpenCategory ? onOpenCategory(cat) : onNavigate("tech"))}
+                    onClick={() => onOpenCategory(cat)}
                     className="hover:text-[#3BD1C9] cursor-pointer transition-colors text-right"
                   >
-                    {CATEGORY_SHORT_LABELS[cat]}
+                    {CATEGORY_LABELS[cat]}
                   </button>
                 </li>
               ))}
             </ul>
-          </div>
-
-          <div className="md:col-span-3">
-            <h4 className="text-sm font-bold text-white mb-4">تحریریه و مجله</h4>
-            <ul className="space-y-2.5 text-sm text-neutral-400">
-              {FOOTER_MAG_CATS.map((cat) => (
-                <li key={cat}>
-                  <button
-                    type="button"
-                    onClick={() => (onOpenCategory ? onOpenCategory(cat) : onNavigate("business"))}
-                    className="hover:text-[#3BD1C9] cursor-pointer transition-colors text-right"
-                  >
-                    {CATEGORY_SHORT_LABELS[cat]}
-                  </button>
-                </li>
-              ))}
-              <li className="pt-1 border-t border-neutral-800/80 flex items-center gap-3 text-xs">
-                <button type="button" onClick={() => onNavigate("store")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
-                  فروشگاه کتاب
-                </button>
-                <span className="text-neutral-700">·</span>
-                <button type="button" onClick={() => onNavigate("translator")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
-                  مترجم هوشمند
-                </button>
-              </li>
-            </ul>
+            <div className="mt-4 pt-3 border-t border-neutral-800/80 flex items-center gap-3 text-xs text-neutral-400">
+              <button type="button" onClick={() => onNavigate("store")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
+                فروشگاه کتاب
+              </button>
+            </div>
           </div>
 
           <div className="md:col-span-3">

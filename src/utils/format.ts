@@ -30,7 +30,7 @@ export const CATEGORY_LABELS: Record<CategoryId, string> = {
   caricature: "کاریکاتور",
   entertainment: "سرگرمی",
   editorial: "سرمقاله",
-  "editors-pick": "انتخاب سردبیر",
+  "quarterly-archive": "آرشیو فصلنامه‌ها",
   "success-story": "داستان یک موفقیت",
 };
 
@@ -43,7 +43,7 @@ export const CATEGORY_SHORT_LABELS: Record<CategoryId, string> = {
   caricature: "کاریکاتور",
   entertainment: "سرگرمی",
   editorial: "سرمقاله",
-  "editors-pick": "انتخاب سردبیر",
+  "quarterly-archive": "آرشیو فصلنامه‌ها",
   "success-story": "داستان یک موفقیت",
 };
 
@@ -54,13 +54,8 @@ export const ALL_CATEGORIES: CategoryId[] = [
   "management",
   "personal-growth",
   "editorial",
-  "editors-pick",
+  "quarterly-archive",
   "success-story",
   "caricature",
   "entertainment",
 ];
-
-export const CATEGORY_GROUPS: Record<"tech" | "business", CategoryId[]> = {
-  tech: ["iran-tech", "world-tech", "datacenter-network"],
-  business: ["management", "personal-growth", "success-story", "editorial", "editors-pick", "caricature", "entertainment"],
-};

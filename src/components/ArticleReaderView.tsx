@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, Bookmark, BookmarkCheck, ExternalLink, Loader2 } from "lucide-react";
+import { ArrowRight, Bookmark, BookmarkCheck, Loader2 } from "lucide-react";
 import type { Article } from "../types";
-import { CATEGORY_LABELS, isSafeHttpUrl } from "../utils/format";
+import { CATEGORY_LABELS } from "../utils/format";
 import { MediaFallback } from "./MediaFallback";
 import { ArticleCoverArt } from "./ArticleCoverArt";
 
@@ -122,25 +122,6 @@ export function ArticleReaderView({
           <p className="mt-5 text-base sm:text-lg leading-8 text-neutral-600 dark:text-neutral-300">
             {article.subtitle}
           </p>
-
-          {article.isTranslated && (
-            <div className="mt-5 pt-4 border-t border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-600 dark:text-neutral-400">
-              <span>
-                ترجمه و ویرایش هوشمند از منبع: <strong>{article.sourceTitle || "رسانه خارجی"}</strong>
-              </span>
-              {isSafeHttpUrl(article.sourceUrl) && (
-                <a
-                  href={article.sourceUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[#B1005D] dark:text-[#3BD1C9] hover:underline"
-                >
-                  <span>مشاهده مقاله اصلی</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              )}
-            </div>
-          )}
         </header>
 
         {/* Featured media */}
@@ -189,19 +170,6 @@ export function ArticleReaderView({
               }
               return <p key={idx}>{block.text}</p>;
             })}
-
-            {article.translationNotes && article.translationNotes.length > 0 && (
-              <section className="mt-10 pt-6 border-t border-neutral-200 dark:border-neutral-800">
-                <h3 className="text-sm font-bold text-[#111827] dark:text-white mb-3">
-                  یادداشت مترجم درباره معادل‌های تخصصی
-                </h3>
-                <ul className="space-y-2 text-sm text-neutral-600 dark:text-neutral-400 leading-7">
-                  {article.translationNotes.map((note, idx) => (
-                    <li key={idx}>— {note}</li>
-                  ))}
-                </ul>
-              </section>
-            )}
           </div>
 
           {/* Margin rail */}

@@ -1,19 +1,17 @@
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import type { Article, CategoryId } from "../types";
-import { ALL_CATEGORIES, CATEGORY_GROUPS, CATEGORY_LABELS, CATEGORY_SHORT_LABELS } from "../utils/format";
+import { ALL_CATEGORIES, CATEGORY_LABELS } from "../utils/format";
 import { MediaFallback } from "./MediaFallback";
 import { ArticleCoverArt } from "./ArticleCoverArt";
 
 interface CategoryViewProps {
-  mode: "tech" | "business" | "all";
   initialCategory?: "all" | CategoryId;
   articles: Article[];
   onOpenArticle: (article: Article) => void;
 }
 
 export function CategoryView({
-  mode,
   initialCategory = "all",
   articles,
   onOpenArticle,
@@ -23,26 +21,13 @@ export function CategoryView({
 
   useEffect(() => {
     setSelected(initialCategory);
-  }, [initialCategory, mode]);
-
-  const filterList: CategoryId[] =
-    mode === "all" ? ALL_CATEGORIES : CATEGORY_GROUPS[mode];
+  }, [initialCategory]);
 
   const heading =
-    selected !== "all"
-      ? CATEGORY_LABELS[selected]
-      : mode === "tech"
-        ? "اخبار فناوری ایران و جهان، مرکز داده و شبکه"
-        : mode === "business"
-          ? "مدیریت، توسعه فردی و بخش‌های مجله"
-          : "آرشیو کامل نشریه ویراگستر";
+    selected !== "all" ? CATEGORY_LABELS[selected] : "آرشیو نشریه ویراگستر";
 
   const filtered = articles.filter((a) => {
-    if (selected !== "all") {
-      if (a.category !== selected) return false;
-    } else if (mode !== "all" && !CATEGORY_GROUPS[mode].includes(a.category)) {
-      return false;
-    }
+    if (selected !== "all" && a.category !== selected) return false;
     const q = query.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -56,7 +41,7 @@ export function CategoryView({
     <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-10">
       <div className="pb-6 mb-8 border-b border-neutral-200 dark:border-neutral-800">
         <p className="text-xs font-bold text-[#14827C] dark:text-[#3BD1C9] mb-2">
-          دسته‌بندی‌های تحریریه ویراگستر
+          دسته‌بندی‌های نشریه ویراگستر
         </p>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0A0B0E] dark:text-white">
           {heading}
@@ -75,7 +60,7 @@ export function CategoryView({
             >
               همه
             </button>
-            {filterList.map((cat) => (
+            {ALL_CATEGORIES.map((cat) => (
               <button
                 key={cat}
                 type="button"
@@ -86,7 +71,7 @@ export function CategoryView({
                     : "border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#14181D] text-neutral-600 dark:text-neutral-300 hover:border-[#B1005D] dark:hover:border-[#2DBDB6]"
                 }`}
               >
-                {CATEGORY_SHORT_LABELS[cat]}
+                {CATEGORY_LABELS[cat]}
               </button>
             ))}
           </div>
@@ -130,18 +115,12 @@ export function CategoryView({
 
               <div className="flex flex-wrap items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400 mb-2">
                 <span className="font-semibold text-[#14827C] dark:text-[#3BD1C9]">
-                  {CATEGORY_SHORT_LABELS[article.category]}
+                  {CATEGORY_LABELS[article.category]}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>{article.date}</span>
                 <span aria-hidden="true">·</span>
                 <span>{article.readTime}</span>
-                {article.isTranslated && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>ترجمه‌شده</span>
-                  </>
-                )}
               </div>
 
               <h2 className="text-lg font-bold leading-[1.55] text-[#0A0B0E] dark:text-white group-hover:text-[#B1005D] dark:group-hover:text-[#3BD1C9] transition-colors">

@@ -32,7 +32,7 @@ const TONE_MAP: Record<string, { bg: string; stroke: string; text: string }> = {
 export function ArticleCoverArt({ category, accentTone = "teal" }: ArticleCoverArtProps) {
   const defaultTone =
     category === "editorial" ||
-    category === "editors-pick" ||
+    category === "quarterly-archive" ||
     category === "success-story" ||
     category === "caricature"
       ? "magenta"
@@ -78,7 +78,16 @@ export function ArticleCoverArt({ category, accentTone = "teal" }: ArticleCoverA
             <rect x="48" y="34" width="184" height="112" rx="14" fill="none" stroke={palette.stroke} strokeWidth="1.5" />
             <polygon points="124,68 124,112 164,90" fill="none" stroke={palette.stroke} strokeWidth="1.6" />
           </>
-        ) : category === "editorial" || category === "editors-pick" ? (
+        ) : category === "quarterly-archive" ? (
+          <>
+            <rect x="64" y="34" width="120" height="118" rx="4" fill="none" stroke={palette.stroke} strokeWidth="1.2" opacity="0.55" />
+            <rect x="82" y="24" width="120" height="118" rx="4" fill="none" stroke={palette.stroke} strokeWidth="1.35" opacity="0.8" />
+            <rect x="100" y="16" width="120" height="118" rx="4" fill="none" stroke={palette.stroke} strokeWidth="1.6" />
+            <line x1="116" y1="42" x2="204" y2="42" stroke={palette.stroke} strokeWidth="1.4" />
+            <line x1="116" y1="62" x2="188" y2="62" stroke={palette.stroke} strokeWidth="1" />
+            <line x1="116" y1="80" x2="196" y2="80" stroke={palette.stroke} strokeWidth="1" />
+          </>
+        ) : category === "editorial" ? (
           <>
             <line x1="40" y1="42" x2="240" y2="42" stroke={palette.stroke} strokeWidth="1.5" />
             <line x1="40" y1="68" x2="205" y2="68" stroke={palette.stroke} strokeWidth="1.1" />
