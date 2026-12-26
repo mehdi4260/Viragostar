@@ -2,22 +2,56 @@ import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import dotenv from "dotenv";
 import path from "path";
-import fs from "fs";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
-import { INITIAL_ARTICLES } from "./src/data/articles.ts";
-import { PRODUCTS as INITIAL_PRODUCTS } from "./src/data/products.ts";
+import { verifyFirebaseToken } from "./src/middleware/auth.ts";
+import {
+  addSubscriber,
+  countUsers,
+  createArticleRecord,
+  createDiscountRecord,
+  createOrderRecord,
+  createProductRecord,
+  createUserRaw,
+  deleteArticleRecord,
+  deleteDiscountRecord,
+  deleteOrderRecord,
+  deleteProductRecord,
+  deleteSubscriber,
+  deleteUserRaw,
+  getArticleById,
+  getDiscountByCode,
+  getOrderById,
+  getProductById,
+  getSettings,
+  getUserByEmailRaw,
+  getUserByIdRaw,
+  getUserByUidRaw,
+  incrementDiscountUsage,
+  listArticles,
+  listAuditEntries,
+  listDiscounts,
+  listOrders,
+  listProducts,
+  listSubscribers,
+  listUsersRaw,
+  mapUserPublic,
+  recordAuditEntry,
+  updateArticleRecord,
+  updateDiscountRecord,
+  updateOrderRecord,
+  updateProductRecord,
+  updateSettings,
+  updateUserRaw,
+  upsertFirebaseUser,
+} from "./src/db/repository.ts";
 import type {
   AdminRole,
-  AdminUserPublic,
   Article,
   ArticleBlock,
-  AuditEntry,
   CategoryId,
-  DiscountCode,
-  NewsletterSubscriber,
   OrderRecord,
   OrderStatus,
   Product,
@@ -44,17 +78,8 @@ function getAiClient(): GoogleGenAI | null {
   return cachedAi;
 }
 
-// Runtime session secret (in-memory fallback so no hardcoded secret ever exists)
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
-
-// Confined server-side JSON database path
-const DATA_DIR = path.resolve(__dirname, "data");
-const DB_FILE = path.resolve(DATA_DIR, "db.json");
-const DB_TMP = path.resolve(DATA_DIR, "db.tmp.json");
-if (!DB_FILE.startsWith(DATA_DIR + path.sep) || !DB_TMP.startsWith(DATA_DIR + path.sep)) {
-  throw new Error("Invalid database path confinement");
-}
 
 const VALID_CATEGORIES = new Set<CategoryId>([
   "iran-tech",
@@ -90,22 +115,6 @@ const VALID_ORDER_STATUSES = new Set<OrderStatus>([
 
 const VALID_COVER_VARIANTS = new Set(["blue", "slate", "umber", "forest", "ink"]);
 
-interface AdminUserRecord extends AdminUserPublic {
-  passwordSalt: string;
-  passwordHash: string;
-}
-
-interface DatabaseSchema {
-  articles: Article[];
-  products: Product[];
-  orders: OrderRecord[];
-  discounts: DiscountCode[];
-  newsletter: NewsletterSubscriber[];
-  settings: SiteSettings;
-  users: AdminUserRecord[];
-  audit: AuditEntry[];
-}
-
 interface SessionPayload {
   jti: string;
   sub: string;
@@ -114,6 +123,7 @@ interface SessionPayload {
   role: AdminRole;
   exp: number;
   isEnvAdmin?: boolean;
+  isFirebase?: boolean;
 }
 
 interface AuthedRequest extends Request {
@@ -123,94 +133,6 @@ interface AuthedRequest extends Request {
 const revokedTokens = new Set<string>();
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
-const DEFAULT_SETTINGS: SiteSettings = {
-  siteTitle: "نشریه ویراگستر",
-  tagline: "نشریه فناوری، مرکز داده، مدیریت و فرهنگ",
-  announcement: "",
-  freeShippingThreshold: 1200000,
-  expressShippingCost: 55000,
-  courierShippingCost: 85000,
-  newsletterEnabled: true,
-  contactEmail: "info@viragostar.ir",
-  contactPhone: "021-88000000",
-  footerCopyright: "© ۱۴۰۵ نشریه ویراگستر. تمامی حقوق مادی و معنوی برای تحریریه و انتشارات ویراگستر محفوظ است.",
-};
-
-function createSeedDatabase(): DatabaseSchema {
-  const now = new Date().toISOString();
-  return {
-    articles: INITIAL_ARTICLES.map((a) => ({
-      ...a,
-      status: a.status ?? "published",
-      updatedAt: now,
-    })),
-    products: INITIAL_PRODUCTS.map((p) => ({
-      ...p,
-      active: p.active ?? true,
-    })),
-    orders: [],
-    discounts: [
-      {
-        code: "VIRA10",
-        rate: 0.1,
-        active: true,
-        description: "تخفیف ۱۰ درصدی خوانندگان ویراگستر",
-        usedCount: 0,
-        createdAt: now,
-      },
-      {
-        code: "KETAB15",
-        rate: 0.15,
-        active: true,
-        description: "تخفیف ۱۵ درصدی خرید کتاب",
-        usedCount: 0,
-        createdAt: now,
-      },
-    ],
-    newsletter: [],
-    settings: { ...DEFAULT_SETTINGS },
-    users: [],
-    audit: [],
-  };
-}
-
-function loadDatabase(): DatabaseSchema {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(DB_FILE)) {
-    const seed = createSeedDatabase();
-    saveDatabase(seed);
-    return seed;
-  }
-  try {
-    const raw = fs.readFileSync(DB_FILE, "utf8");
-    const parsed = JSON.parse(raw) as Partial<DatabaseSchema>;
-    const seed = createSeedDatabase();
-    return {
-      articles: Array.isArray(parsed.articles) ? parsed.articles : seed.articles,
-      products: Array.isArray(parsed.products) ? parsed.products : seed.products,
-      orders: Array.isArray(parsed.orders) ? parsed.orders : [],
-      discounts: Array.isArray(parsed.discounts) ? parsed.discounts : seed.discounts,
-      newsletter: Array.isArray(parsed.newsletter) ? parsed.newsletter : [],
-      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
-      users: Array.isArray(parsed.users) ? parsed.users : [],
-      audit: Array.isArray(parsed.audit) ? parsed.audit : [],
-    };
-  } catch (err) {
-    console.error("Failed to read data/db.json, initializing fresh database:", err);
-    const seed = createSeedDatabase();
-    saveDatabase(seed);
-    return seed;
-  }
-}
-
-function saveDatabase(data: DatabaseSchema): void {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(DB_TMP, JSON.stringify(data, null, 2), "utf8");
-  fs.renameSync(DB_TMP, DB_FILE);
-}
-
-const db: DatabaseSchema = loadDatabase();
-
 function hashPassword(password: string): { salt: string; hash: string } {
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = crypto.scryptSync(password, salt, 64).toString("hex");
@@ -218,6 +140,7 @@ function hashPassword(password: string): { salt: string; hash: string } {
 }
 
 function verifyPassword(password: string, salt: string, storedHash: string): boolean {
+  if (!salt || !storedHash) return false;
   try {
     const derived = crypto.scryptSync(password, salt, 64);
     const expected = Buffer.from(storedHash, "hex");
@@ -263,54 +186,32 @@ function signToken(payload: Omit<SessionPayload, "jti" | "exp">): string {
   return `${body}.${sig}`;
 }
 
-function verifyToken(token: string): SessionPayload | null {
+function verifySessionToken(token: string): SessionPayload | null {
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [body, sig] = parts;
   const expectedSig = toBase64Url(crypto.createHmac("sha256", SESSION_SECRET).update(body).digest());
-  const sigBuf = Buffer.from(sig);
-  const expBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    return null;
-  }
+  if (!timingSafeTextEqual(sig, expectedSig)) return null;
   try {
-    const parsed = JSON.parse(fromBase64Url(body)) as SessionPayload;
-    if (!parsed || typeof parsed.exp !== "number" || Date.now() > parsed.exp) return null;
-    if (!parsed.jti || revokedTokens.has(parsed.jti)) return null;
-    if (!VALID_ROLES.has(parsed.role)) return null;
-    return parsed;
+    const payload = JSON.parse(fromBase64Url(body)) as SessionPayload;
+    if (!payload.jti || revokedTokens.has(payload.jti)) return null;
+    if (typeof payload.exp !== "number" || Date.now() > payload.exp) return null;
+    if (!VALID_ROLES.has(payload.role)) return null;
+    return payload;
   } catch {
     return null;
   }
 }
 
-function stripPassword(user: AdminUserRecord): AdminUserPublic {
-  return {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-    active: user.active,
-    createdAt: user.createdAt,
-    lastLoginAt: user.lastLoginAt,
-  };
-}
-
-function recordAudit(actor: SessionPayload, action: string, target: string, details: string): void {
-  const entry: AuditEntry = {
-    id: `aud-${crypto.randomBytes(6).toString("hex")}`,
+async function audit(actor: SessionPayload, action: string, target: string, details: string) {
+  await recordAuditEntry({
     actorName: actor.name,
     actorEmail: actor.email,
     actorRole: actor.role,
     action,
     target,
-    details: details.slice(0, 300),
-    createdAt: new Date().toISOString(),
-  };
-  db.audit.unshift(entry);
-  if (db.audit.length > 250) {
-    db.audit = db.audit.slice(0, 250);
-  }
+    details,
+  });
 }
 
 function isSafeMediaUrl(raw?: string): boolean {
@@ -376,30 +277,66 @@ function registerFailedLogin(ip: string): void {
   }
 }
 
-function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
-  const authHeader = req.headers.authorization ?? "";
-  if (!authHeader.startsWith("Bearer ")) {
-    res.status(401).json({ error: "برای دسترسی به کنترل‌پنل باید وارد حساب مدیریت شوید." });
-    return;
-  }
-  const token = authHeader.slice(7).trim();
-  const payload = verifyToken(token);
-  if (!payload) {
-    res.status(401).json({ error: "نشست کاربری نامعتبر یا منقضی شده است. لطفاً دوباره وارد شوید." });
-    return;
-  }
-  if (!payload.isEnvAdmin) {
-    const user = db.users.find((u) => u.id === payload.sub);
-    if (!user || !user.active) {
-      res.status(403).json({ error: "حساب کاربری شما غیرفعال یا حذف شده است." });
+async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const authHeader = req.headers.authorization ?? "";
+    if (!authHeader.startsWith("Bearer ")) {
+      res.status(401).json({ error: "برای دسترسی به کنترل‌پنل باید وارد حساب مدیریت شوید." });
       return;
     }
-    payload.role = user.role;
-    payload.name = user.name;
-    payload.email = user.email;
+    const token = authHeader.slice(7).trim();
+
+    // 1. Check HMAC session token first
+    const payload = verifySessionToken(token);
+    if (payload) {
+      if (!payload.isEnvAdmin) {
+        const numericId = Number(payload.sub);
+        if (!Number.isInteger(numericId)) {
+          res.status(401).json({ error: "نشست کاربری نامعتبر است." });
+          return;
+        }
+        const user = await getUserByIdRaw(numericId);
+        if (!user || !user.active) {
+          res.status(403).json({ error: "حساب کاربری شما غیرفعال یا حذف شده است." });
+          return;
+        }
+        payload.role = user.role as AdminRole;
+        payload.name = user.name;
+        payload.email = user.email;
+      }
+      req.admin = payload;
+      next();
+      return;
+    }
+
+    // 2. Fallback: verify Firebase ID token directly
+    const decoded = await verifyFirebaseToken(token);
+    if (decoded && decoded.uid) {
+      const user =
+        (await getUserByUidRaw(decoded.uid)) ||
+        (decoded.email ? await getUserByEmailRaw(decoded.email.toLowerCase()) : null);
+      if (!user || !user.active) {
+        res.status(403).json({ error: "این حساب گوگل مجوز دسترسی به کنترل‌پنل را ندارد." });
+        return;
+      }
+      req.admin = {
+        jti: decoded.uid,
+        sub: String(user.id),
+        name: user.name,
+        email: user.email,
+        role: user.role as AdminRole,
+        exp: (decoded.exp ?? 0) * 1000,
+        isFirebase: true,
+      };
+      next();
+      return;
+    }
+
+    res.status(401).json({ error: "نشست کاربری نامعتبر یا منقضی شده است. لطفاً دوباره وارد شوید." });
+  } catch (err) {
+    console.error("Auth check failed:", err);
+    res.status(500).json({ error: "خطا در بررسی اعتبار نشست کاربری." });
   }
-  req.admin = payload;
-  next();
 }
 
 function requireRoles(...roles: AdminRole[]) {
@@ -430,13 +367,17 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
   if (msg.includes("429") || msg.includes("RESOURCE_EXHAUSTED")) {
     return {
       status: 429,
-      message: "سقف درخواست سرویس هوش مصنوعی موقتاً تکمیل شده است. لطفاً کمی بعد دوباره تلاش کنید.",
+      message: "سهمیه درخواست هوش مصنوعی موقتاً پر شده است. لطفاً لحظاتی دیگر تلاش کنید.",
     };
   }
   return {
     status: 500,
     message: "در ارتباط با سرویس هوشمند خطایی رخ داد. لطفاً کمی بعد دوباره تلاش کنید.",
   };
+}
+
+function errorMessage(err: unknown, fallback = "خطای سرور رخ داد."): string {
+  return err instanceof Error && err.message ? err.message : fallback;
 }
 
 const app = express();
@@ -449,195 +390,218 @@ app.get("/api/health", (_req: Request, res: Response) => {
   res.json({ status: "ok", service: "viragostar-api" });
 });
 
-app.get("/api/bootstrap", (_req: Request, res: Response) => {
-  const publishedArticles = db.articles.filter((a) => (a.status ?? "published") === "published");
-  const activeProducts = db.products.filter((p) => p.active !== false);
-  res.json({
-    articles: publishedArticles,
-    products: activeProducts,
-    settings: db.settings,
-  });
+app.get("/api/bootstrap", async (_req: Request, res: Response) => {
+  try {
+    const [publishedArticles, activeProducts, settings] = await Promise.all([
+      listArticles(true),
+      listProducts(true),
+      getSettings(),
+    ]);
+    res.json({ articles: publishedArticles, products: activeProducts, settings });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
 });
 
-app.get("/api/articles", (req: Request, res: Response) => {
-  const category = String(req.query.category ?? "").trim();
-  const q = String(req.query.q ?? "").trim().toLowerCase();
-  const list = db.articles.filter((a) => {
-    if ((a.status ?? "published") !== "published") return false;
-    if (category && category !== "all" && a.category !== category) return false;
-    if (q) {
-      return (
-        a.title.toLowerCase().includes(q) ||
-        a.subtitle.toLowerCase().includes(q) ||
-        a.author.toLowerCase().includes(q)
+app.get("/api/articles", async (req: Request, res: Response) => {
+  try {
+    const category = String(req.query.category ?? "").trim();
+    const query = String(req.query.q ?? "").trim().toLowerCase();
+    let list = await listArticles(true);
+    if (category && category !== "all") {
+      list = list.filter((a) => a.category === category);
+    }
+    if (query) {
+      list = list.filter(
+        (a) =>
+          a.title.toLowerCase().includes(query) ||
+          a.subtitle.toLowerCase().includes(query) ||
+          a.author.toLowerCase().includes(query)
       );
     }
-    return true;
-  });
-  res.json({ articles: list });
+    res.json({ articles: list });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
 });
 
-app.get("/api/products", (_req: Request, res: Response) => {
-  res.json({ products: db.products.filter((p) => p.active !== false) });
+app.get("/api/products", async (_req: Request, res: Response) => {
+  try {
+    const list = await listProducts(true);
+    res.json({ products: list });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
 });
 
-app.post("/api/discounts/validate", (req: Request, res: Response) => {
-  const code = String(req.body?.code ?? "").trim().toUpperCase();
-  if (!code) {
-    return res.json({ valid: false, rate: 0, code: "" });
-  }
-  const found = db.discounts.find((d) => d.code === code && d.active);
-  if (!found) {
-    return res.status(404).json({ valid: false, error: "کد تخفیف واردشده معتبر یا فعال نیست." });
-  }
-  return res.json({ valid: true, code: found.code, rate: found.rate, description: found.description ?? "" });
-});
-
-app.post("/api/newsletter", (req: Request, res: Response) => {
-  if (!db.settings.newsletterEnabled) {
-    return res.status(403).json({ error: "عضویت در خبرنامه در حال حاضر غیرفعال است." });
-  }
-  const email = String(req.body?.email ?? "").trim().toLowerCase();
-  if (!email || email.length > 160 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return res.status(400).json({ error: "لطفاً یک نشانی ایمیل معتبر وارد کنید." });
-  }
-  const exists = db.newsletter.some((s) => s.email === email);
-  if (!exists) {
-    db.newsletter.unshift({ email, subscribedAt: new Date().toISOString() });
-    saveDatabase(db);
-  }
-  return res.json({
-    ok: true,
-    alreadySubscribed: exists,
-    message: exists
-      ? "این ایمیل پیش‌تر در خبرنامه ویراگستر ثبت شده است."
-      : "ایمیل شما با موفقیت در خبرنامه هفتگی ویراگستر ثبت شد.",
-  });
-});
-
-app.post("/api/orders/checkout", (req: Request, res: Response) => {
-  const { items, discountCode = "", shippingMethod = "express", gateway = "zarinpal", customer } = req.body ?? {};
-
-  if (!Array.isArray(items) || items.length === 0) {
-    return res.status(400).json({ error: "سبد خرید خالی است." });
-  }
-
-  const fullName = String(customer?.fullName ?? "").trim();
-  const phone = String(customer?.phone ?? "").trim();
-  const city = String(customer?.city ?? "").trim();
-  const address = String(customer?.address ?? "").trim();
-  const postalCode = String(customer?.postalCode ?? "").trim();
-
-  if (fullName.length < 2 || phone.length < 10 || city.length < 2 || address.length < 8) {
-    return res.status(400).json({ error: "لطفاً اطلاعات ارسال (نام، شماره تماس، شهر و نشانی دقیق) را کامل وارد کنید." });
-  }
-
-  let subtotal = 0;
-  const verifiedItems: OrderRecord["items"] = [];
-
-  for (const item of items) {
-    const id = String(item?.id ?? "");
-    const qty = Math.floor(Number(item?.quantity));
-    const product = db.products.find((p) => p.id === id && p.active !== false);
-    if (!product || !Number.isFinite(qty) || qty < 1 || qty > 25) {
-      return res.status(400).json({ error: "یکی از کالاهای سبد خرید نامعتبر یا غیرفعال است." });
+app.post("/api/discounts/validate", async (req: Request, res: Response) => {
+  try {
+    const code = String(req.body?.code ?? "").trim().toUpperCase();
+    if (!code) {
+      return res.status(400).json({ valid: false, error: "لطفاً کد تخفیف را وارد کنید." });
     }
-    if (product.stock < qty) {
-      return res.status(409).json({
-        error: `موجودی کالای «${product.title}» کافی نیست (موجودی فعلی: ${product.stock}).`,
+    const found = await getDiscountByCode(code);
+    if (!found || !found.active) {
+      return res.status(404).json({ valid: false, error: "کد تخفیف معتبر یا فعال نیست." });
+    }
+    return res.json({
+      valid: true,
+      code: found.code,
+      rate: found.rate,
+      description: found.description,
+    });
+  } catch (err) {
+    return res.status(500).json({ valid: false, error: errorMessage(err) });
+  }
+});
+
+app.post("/api/newsletter", async (req: Request, res: Response) => {
+  try {
+    const settings = await getSettings();
+    if (!settings.newsletterEnabled) {
+      return res.status(403).json({ error: "عضویت در خبرنامه موقتاً غیرفعال شده است." });
+    }
+    const email = String(req.body?.email ?? "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 160) {
+      return res.status(400).json({ error: "لطفاً یک نشانی ایمیل معتبر وارد کنید." });
+    }
+    const inserted = await addSubscriber(email);
+    if (!inserted) {
+      return res.json({ ok: true, alreadySubscribed: true, message: "این ایمیل قبلاً در خبرنامه ثبت شده است." });
+    }
+    return res.status(201).json({ ok: true, message: "عضویت شما در خبرنامه ویراگستر با موفقیت ثبت شد." });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.post("/api/orders/checkout", async (req: Request, res: Response) => {
+  try {
+    const { items = [], customer = {}, gateway = "zarinpal", discountCode = "", shippingMethod = "express" } =
+      req.body ?? {};
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: "سبد خرید خالی است." });
+    }
+
+    const fullName = String(customer.fullName ?? "").trim();
+    const phone = String(customer.phone ?? "").trim();
+    const city = String(customer.city ?? "").trim();
+    const address = String(customer.address ?? "").trim();
+    const postalCode = String(customer.postalCode ?? "").trim();
+
+    if (!fullName || !phone || !city || !address) {
+      return res.status(400).json({ error: "لطفاً نام، شماره تماس، شهر و نشانی دقیق را وارد کنید." });
+    }
+
+    let subtotal = 0;
+    const normalizedItems: OrderRecord["items"] = [];
+
+    for (const item of items) {
+      const productId = String(item?.id ?? "").trim();
+      const quantity = Math.max(1, Math.min(20, Math.floor(Number(item?.quantity ?? 1))));
+      const product = await getProductById(productId);
+      if (!product || product.active === false) {
+        return res.status(404).json({ error: "یکی از کالاهای انتخاب‌شده در فروشگاه موجود نیست." });
+      }
+      if (product.stock < quantity) {
+        return res.status(409).json({
+          error: `موجودی «${product.title}» کافی نیست (موجودی فعلی: ${product.stock}).`,
+        });
+      }
+      const lineTotal = product.price * quantity;
+      subtotal += lineTotal;
+      normalizedItems.push({
+        id: product.id,
+        title: product.title,
+        unitPrice: product.price,
+        quantity,
+        lineTotal,
       });
     }
-    const lineTotal = product.price * qty;
-    subtotal += lineTotal;
-    verifiedItems.push({
-      id: product.id,
-      title: product.title,
-      unitPrice: product.price,
-      quantity: qty,
-      lineTotal,
-    });
+
+    const cleanCode = String(discountCode ?? "").trim().toUpperCase();
+    const activeDiscount = cleanCode ? await getDiscountByCode(cleanCode) : null;
+    const discountRate = activeDiscount && activeDiscount.active ? activeDiscount.rate : 0;
+    const discountAmount = Math.round(subtotal * discountRate);
+
+    const settings = await getSettings();
+    const shippingCost =
+      subtotal >= settings.freeShippingThreshold
+        ? 0
+        : shippingMethod === "courier"
+        ? settings.courierShippingCost
+        : settings.expressShippingCost;
+
+    const totalAmount = Math.max(0, subtotal - discountAmount + shippingCost);
+    const validGateway = gateway === "mellat" || gateway === "saman" ? gateway : "zarinpal";
+    const orderId = `VG-${Math.floor(100000 + Math.random() * 900000)}`;
+    const refId = `REF-${Date.now().toString().slice(-8)}`;
+
+    const order: OrderRecord = {
+      orderId,
+      refId,
+      gateway: validGateway,
+      subtotal,
+      discountCode: discountRate > 0 ? cleanCode : "",
+      discountAmount,
+      shippingCost,
+      shippingMethod: shippingMethod === "courier" ? "courier" : "express",
+      totalAmount,
+      items: normalizedItems,
+      customer: {
+        fullName: fullName.slice(0, 120),
+        phone: phone.slice(0, 30),
+        city: city.slice(0, 80),
+        address: address.slice(0, 400),
+        postalCode: postalCode.slice(0, 20),
+      },
+      paidAt: new Date().toISOString(),
+      status: "awaiting_payment",
+    };
+
+    const saved = await createOrderRecord(order);
+    return res.status(201).json({ order: saved });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
   }
-
-  const cleanCode = String(discountCode).trim().toUpperCase();
-  const foundDiscount = db.discounts.find((d) => d.code === cleanCode && d.active);
-  const discountRate = foundDiscount ? foundDiscount.rate : 0;
-  const discountAmount = Math.round(subtotal * discountRate);
-  const shippingCost =
-    subtotal - discountAmount >= db.settings.freeShippingThreshold
-      ? 0
-      : shippingMethod === "courier"
-        ? db.settings.courierShippingCost
-        : db.settings.expressShippingCost;
-  const totalAmount = Math.max(0, subtotal - discountAmount + shippingCost);
-
-  const allowedGateways = new Set(["zarinpal", "mellat", "saman"]);
-  const selectedGateway = allowedGateways.has(String(gateway))
-    ? (String(gateway) as "zarinpal" | "mellat" | "saman")
-    : "zarinpal";
-
-  const orderId = `VRG-${crypto.randomInt(100000, 999999)}`;
-  const refId = `${crypto.randomInt(10000000, 99999999)}`;
-  const nowIso = new Date().toISOString();
-
-  const order: OrderRecord = {
-    orderId,
-    refId,
-    gateway: selectedGateway,
-    status: "awaiting_payment",
-    subtotal,
-    discountCode: foundDiscount ? foundDiscount.code : "",
-    discountAmount,
-    shippingCost,
-    shippingMethod: shippingMethod === "courier" ? "courier" : "express",
-    totalAmount,
-    items: verifiedItems,
-    customer: {
-      fullName: fullName.slice(0, 100),
-      phone: phone.slice(0, 20),
-      city: city.slice(0, 60),
-      address: address.slice(0, 300),
-      postalCode: postalCode.slice(0, 20),
-    },
-    paidAt: new Date().toLocaleDateString("fa-IR"),
-    createdAt: nowIso,
-  };
-
-  db.orders.unshift(order);
-  saveDatabase(db);
-
-  return res.json({ ...order, sandbox: true });
 });
 
-app.post("/api/orders/:orderId/confirm", (req: Request, res: Response) => {
-  const orderId = String(req.params.orderId ?? "").trim();
-  const outcome = req.body?.outcome === "failed" ? "failed" : "paid";
-  const order = db.orders.find((o) => o.orderId === orderId);
-  if (!order) {
-    return res.status(404).json({ error: "سفارش مورد نظر یافت نشد." });
-  }
-  if (order.status !== "awaiting_payment") {
-    return res.json({ order });
-  }
-  if (outcome === "paid") {
-    // Decrement stock safely
-    for (const line of order.items) {
-      const product = db.products.find((p) => p.id === line.id);
-      if (product) {
-        product.stock = Math.max(0, product.stock - line.quantity);
-        product.stockLabel = stockLabelFor(product.stock);
+app.post("/api/orders/:orderId/confirm", async (req: Request, res: Response) => {
+  try {
+    const order = await getOrderById(req.params.orderId);
+    if (!order) {
+      return res.status(404).json({ error: "سفارش مورد نظر یافت نشد." });
+    }
+    const outcome = req.body?.outcome === "failed" ? "failed" : "paid";
+    if (order.status === "paid" || order.status === "processing" || order.status === "shipped" || order.status === "delivered") {
+      return res.json({ order });
+    }
+
+    if (outcome === "paid") {
+      for (const line of order.items) {
+        const prod = await getProductById(line.id);
+        if (prod) {
+          const nextStock = Math.max(0, prod.stock - line.quantity);
+          await updateProductRecord(prod.id, {
+            stock: nextStock,
+            stockLabel: stockLabelFor(nextStock),
+          });
+        }
+      }
+      if (order.discountCode) {
+        await incrementDiscountUsage(order.discountCode);
       }
     }
-    if (order.discountCode) {
-      const disc = db.discounts.find((d) => d.code === order.discountCode);
-      if (disc) disc.usedCount += 1;
-    }
-    order.status = "paid";
-    order.paidAt = new Date().toLocaleDateString("fa-IR");
-  } else {
-    order.status = "failed";
+
+    const updated = await updateOrderRecord(order.orderId, {
+      status: outcome,
+      paidAt: new Date().toISOString(),
+    });
+    return res.json({ order: updated });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
   }
-  saveDatabase(db);
-  return res.json({ order });
 });
 
 app.post("/api/ai/summarize", async (req: Request, res: Response) => {
@@ -675,680 +639,874 @@ app.post("/api/ai/summarize", async (req: Request, res: Response) => {
           required: ["executiveSummary", "keyPoints"],
         },
       },
-      store: false,
     });
 
-    const parsed = safeJsonParse(interaction.output_text ?? "");
-    if (!parsed || typeof parsed.executiveSummary !== "string") {
-      return res.status(502).json({ error: "خطا در دریافت خلاصه هوشمند مقاله." });
+    const parsed = safeJsonParse(interaction.output_text || "");
+    if (!parsed) {
+      return res.json({
+        executiveSummary: (interaction.output_text || "").trim(),
+        keyPoints: [],
+      });
     }
-    return res.json(parsed);
+
+    return res.json({
+      executiveSummary: String(parsed.executiveSummary ?? "").trim(),
+      keyPoints: Array.isArray(parsed.keyPoints)
+        ? parsed.keyPoints.map((x) => String(x)).slice(0, 4)
+        : [],
+    });
   } catch (err) {
+    console.error("Summarize error:", err);
     const mapped = mapGeminiError(err);
-    console.error("Summarize API error:", err);
     return res.status(mapped.status).json({ error: mapped.message });
   }
 });
 
 // ==================== ADMIN AUTH API ====================
 
-app.get("/api/admin/auth/status", (_req: Request, res: Response) => {
-  const envPasscodeSet = Boolean(getEnvPasscode());
-  const hasUsers = db.users.length > 0;
-  res.json({
-    envPasscodeConfigured: envPasscodeSet,
-    hasAdminUsers: hasUsers,
-    setupRequired: !envPasscodeSet && !hasUsers,
-  });
+app.get("/api/admin/auth/status", async (_req: Request, res: Response) => {
+  try {
+    const envPasscodeSet = Boolean(getEnvPasscode());
+    const userCount = await countUsers();
+    const hasUsers = userCount > 0;
+    res.json({
+      envPasscodeConfigured: envPasscodeSet,
+      hasAdminUsers: hasUsers,
+      setupRequired: !envPasscodeSet && !hasUsers,
+    });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
 });
 
-app.post("/api/admin/auth/setup", (req: Request, res: Response) => {
-  if (getEnvPasscode() || db.users.length > 0) {
-    return res.status(409).json({
-      error: "راه‌اندازی اولیه حساب مدیر قبلاً انجام شده یا رمز عبور در تنظیمات سرور ثبت شده است.",
+app.post("/api/admin/auth/setup", async (req: Request, res: Response) => {
+  try {
+    const existingCount = await countUsers();
+    if (getEnvPasscode() || existingCount > 0) {
+      return res.status(409).json({
+        error: "راه‌اندازی اولیه حساب مدیر قبلاً انجام شده یا رمز عبور در تنظیمات سرور ثبت شده است.",
+      });
+    }
+    const name = String(req.body?.name ?? "").trim();
+    const email = String(req.body?.email ?? "").trim().toLowerCase();
+    const password = String(req.body?.password ?? "");
+
+    if (name.length < 2) {
+      return res.status(400).json({ error: "نام مدیر حداقل باید ۲ کاراکتر باشد." });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: "لطفاً یک ایمیل معتبر وارد کنید." });
+    }
+    if (password.length < 8) {
+      return res.status(400).json({ error: "رمز عبور مدیر حداقل باید ۸ کاراکتر باشد." });
+    }
+
+    const { salt, hash } = hashPassword(password);
+    const superAdmin = await createUserRaw({
+      name: name.slice(0, 80),
+      email: email.slice(0, 120),
+      role: "super_admin",
+      active: true,
+      passwordSalt: salt,
+      passwordHash: hash,
+      lastLoginAt: new Date(),
     });
-  }
-  const name = String(req.body?.name ?? "").trim();
-  const email = String(req.body?.email ?? "").trim().toLowerCase();
-  const password = String(req.body?.password ?? "");
 
-  if (name.length < 2) {
-    return res.status(400).json({ error: "نام مدیر حداقل باید ۲ کاراکتر باشد." });
-  }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return res.status(400).json({ error: "لطفاً یک ایمیل معتبر وارد کنید." });
-  }
-  if (password.length < 8) {
-    return res.status(400).json({ error: "رمز عبور مدیر حداقل باید ۸ کاراکتر باشد." });
-  }
-
-  const { salt, hash } = hashPassword(password);
-  const now = new Date().toISOString();
-  const superAdmin: AdminUserRecord = {
-    id: `usr-${crypto.randomBytes(5).toString("hex")}`,
-    name: name.slice(0, 80),
-    email: email.slice(0, 120),
-    role: "super_admin",
-    active: true,
-    passwordSalt: salt,
-    passwordHash: hash,
-    createdAt: now,
-    lastLoginAt: now,
-  };
-  db.users.push(superAdmin);
-
-  const tokenPayload = {
-    sub: superAdmin.id,
-    name: superAdmin.name,
-    email: superAdmin.email,
-    role: superAdmin.role,
-  };
-  const token = signToken(tokenPayload);
-  recordAudit({ ...tokenPayload, jti: "setup", exp: Date.now() }, "setup_super_admin", superAdmin.email, "ایجاد حساب مدیر ارشد اولیه");
-  saveDatabase(db);
-
-  return res.status(201).json({
-    token,
-    user: stripPassword(superAdmin),
-  });
-});
-
-app.post("/api/admin/auth/login", (req: Request, res: Response) => {
-  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
-  if (!checkLoginRateLimit(clientIp)) {
-    return res.status(429).json({
-      error: "تعداد تلاش‌های ناموفق زیاد بوده است. لطفاً ۱۵ دقیقه دیگر دوباره امتحان کنید.",
-    });
-  }
-
-  const email = String(req.body?.email ?? "").trim().toLowerCase();
-  const password = String(req.body?.password ?? "");
-  const envPasscode = getEnvPasscode();
-
-  if (!password) {
-    return res.status(400).json({ error: "لطفاً رمز عبور را وارد کنید." });
-  }
-
-  // Configured ADMIN_PASSCODE always takes precedence as super_admin
-  if (envPasscode && timingSafeTextEqual(password, envPasscode)) {
-    loginAttempts.delete(clientIp);
-    const payload = {
-      sub: "env-admin",
-      name: "مدیر ارشد سیستم",
-      email: email || "admin@viragostar.ir",
-      role: "super_admin" as AdminRole,
-      isEnvAdmin: true,
+    const tokenPayload = {
+      sub: String(superAdmin.id),
+      name: superAdmin.name,
+      email: superAdmin.email,
+      role: superAdmin.role as AdminRole,
     };
-    const token = signToken(payload);
-    recordAudit({ ...payload, jti: "login", exp: Date.now() }, "login", payload.email, "ورود با رمز عبور سرور");
-    saveDatabase(db);
+    const token = signToken(tokenPayload);
+    await audit({ ...tokenPayload, jti: "setup", exp: Date.now() }, "setup_super_admin", superAdmin.email, "ایجاد حساب مدیر ارشد اولیه");
+
+    return res.status(201).json({
+      token,
+      user: mapUserPublic(superAdmin),
+    });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.post("/api/admin/auth/firebase", async (req: Request, res: Response) => {
+  try {
+    const authHeader = req.headers.authorization ?? "";
+    const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : String(req.body?.idToken ?? "").trim();
+    if (!idToken) {
+      return res.status(400).json({ error: "توکن احراز هویت گوگل ارسال نشده است." });
+    }
+    const decoded = await verifyFirebaseToken(idToken);
+    if (!decoded || !decoded.email) {
+      return res.status(401).json({ error: "توکن گوگل نامعتبر یا منقضی شده است." });
+    }
+    const email = decoded.email.toLowerCase();
+    const displayName = decoded.name || email.split("@")[0];
+    const { user, created } = await upsertFirebaseUser(decoded.uid, email, displayName);
+
+    if (!user) {
+      return res.status(403).json({
+        error: "این حساب گوگل در فهرست مدیران مجاز ثبت نشده است. از مدیر ارشد بخواهید ایمیل شما را اضافه کند.",
+      });
+    }
+    if (!user.active) {
+      return res.status(403).json({ error: "حساب کاربری شما غیرفعال شده است." });
+    }
+
+    const tokenPayload = {
+      sub: String(user.id),
+      name: user.name,
+      email: user.email,
+      role: user.role as AdminRole,
+      isFirebase: true,
+    };
+    const token = signToken(tokenPayload);
+    await audit(
+      { ...tokenPayload, jti: "firebase-login", exp: Date.now() },
+      created ? "setup_super_admin" : "login_google",
+      user.email,
+      created ? "ایجاد مدیر ارشد با حساب گوگل" : "ورود با حساب گوگل"
+    );
+
     return res.json({
       token,
-      user: {
-        id: payload.sub,
-        name: payload.name,
-        email: payload.email,
-        role: payload.role,
-        active: true,
-        createdAt: new Date().toISOString(),
-      },
+      user: mapUserPublic(user),
     });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
   }
-
-  const matchedUser = email ? db.users.find((u) => u.email === email) : undefined;
-  if (matchedUser && matchedUser.active && verifyPassword(password, matchedUser.passwordSalt, matchedUser.passwordHash)) {
-    loginAttempts.delete(clientIp);
-    matchedUser.lastLoginAt = new Date().toISOString();
-    const payload = {
-      sub: matchedUser.id,
-      name: matchedUser.name,
-      email: matchedUser.email,
-      role: matchedUser.role,
-    };
-    const token = signToken(payload);
-    recordAudit({ ...payload, jti: "login", exp: Date.now() }, "login", matchedUser.email, "ورود به کنترل‌پنل");
-    saveDatabase(db);
-    return res.json({
-      token,
-      user: stripPassword(matchedUser),
-    });
-  }
-
-  registerFailedLogin(clientIp);
-  return res.status(401).json({ error: "ایمیل یا رمز عبور نادرست است." });
 });
 
-app.post("/api/admin/auth/logout", requireAuth, (req: AuthedRequest, res: Response) => {
-  if (req.admin?.jti) {
+app.post("/api/admin/auth/login", async (req: Request, res: Response) => {
+  try {
+    const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+    if (!checkLoginRateLimit(clientIp)) {
+      return res.status(429).json({
+        error: "تعداد تلاش‌های ناموفق زیاد بوده است. لطفاً ۱۵ دقیقه دیگر دوباره امتحان کنید.",
+      });
+    }
+
+    const email = String(req.body?.email ?? "").trim().toLowerCase();
+    const password = String(req.body?.password ?? "");
+    const envPasscode = getEnvPasscode();
+
+    if (!password) {
+      return res.status(400).json({ error: "لطفاً رمز عبور را وارد کنید." });
+    }
+
+    if (envPasscode && timingSafeTextEqual(password, envPasscode)) {
+      loginAttempts.delete(clientIp);
+      const payload = {
+        sub: "env-admin",
+        name: "مدیر ارشد سیستم",
+        email: email || "admin@viragostar.ir",
+        role: "super_admin" as AdminRole,
+        isEnvAdmin: true,
+      };
+      const token = signToken(payload);
+      await audit({ ...payload, jti: "login", exp: Date.now() }, "login", payload.email, "ورود با رمز عبور سرور");
+      return res.json({
+        token,
+        user: {
+          id: payload.sub,
+          name: payload.name,
+          email: payload.email,
+          role: payload.role,
+          active: true,
+          createdAt: new Date().toISOString(),
+        },
+      });
+    }
+
+    const matchedUser = email ? await getUserByEmailRaw(email) : null;
+    if (matchedUser && matchedUser.active && verifyPassword(password, matchedUser.passwordSalt, matchedUser.passwordHash)) {
+      loginAttempts.delete(clientIp);
+      await updateUserRaw(matchedUser.id, { lastLoginAt: new Date() });
+      const payload = {
+        sub: String(matchedUser.id),
+        name: matchedUser.name,
+        email: matchedUser.email,
+        role: matchedUser.role as AdminRole,
+      };
+      const token = signToken(payload);
+      await audit({ ...payload, jti: "login", exp: Date.now() }, "login", matchedUser.email, "ورود به کنترل‌پنل");
+      return res.json({
+        token,
+        user: mapUserPublic({ ...matchedUser, lastLoginAt: new Date() }),
+      });
+    }
+
+    registerFailedLogin(clientIp);
+    return res.status(401).json({ error: "ایمیل یا رمز عبور اشتباه است." });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.post("/api/admin/auth/logout", requireAuth, async (req: AuthedRequest, res: Response) => {
+  if (req.admin?.jti && !req.admin.isFirebase) {
     revokedTokens.add(req.admin.jti);
   }
-  res.json({ ok: true });
+  return res.json({ ok: true });
 });
 
 app.get("/api/admin/auth/me", requireAuth, (req: AuthedRequest, res: Response) => {
+  const admin = req.admin!;
   res.json({
     user: {
-      id: req.admin!.sub,
-      name: req.admin!.name,
-      email: req.admin!.email,
-      role: req.admin!.role,
+      id: admin.sub,
+      name: admin.name,
+      email: admin.email,
+      role: admin.role,
       active: true,
+      createdAt: new Date().toISOString(),
     },
   });
 });
 
-// ==================== PROTECTED ADMIN API ====================
+// ==================== ADMIN OVERVIEW ====================
 
-app.get("/api/admin/overview", requireAuth, (_req: AuthedRequest, res: Response) => {
-  const paidOrders = db.orders.filter((o) =>
-    ["paid", "processing", "shipped", "delivered"].includes(o.status)
-  );
-  const totalRevenue = paidOrders.reduce((sum, o) => sum + o.totalAmount, 0);
-  const pendingOrders = db.orders.filter((o) => o.status === "paid" || o.status === "processing").length;
-  const lowStockProducts = db.products.filter((p) => p.active !== false && p.stock <= 5).length;
-  const categoryBreakdown: Record<string, number> = {};
-  for (const cat of VALID_CATEGORIES) categoryBreakdown[cat] = 0;
-  for (const art of db.articles) {
-    categoryBreakdown[art.category] = (categoryBreakdown[art.category] ?? 0) + 1;
+app.get("/api/admin/overview", requireAuth, async (_req: AuthedRequest, res: Response) => {
+  try {
+    const [allArticles, allProducts, allOrders, allDiscounts, allSubscribers, allUsers, allAudit] = await Promise.all([
+      listArticles(false),
+      listProducts(false),
+      listOrders(),
+      listDiscounts(),
+      listSubscribers(),
+      listUsersRaw(),
+      listAuditEntries(8),
+    ]);
+
+    const publishedArticles = allArticles.filter((a) => (a.status ?? "published") === "published").length;
+    const draftArticles = allArticles.length - publishedArticles;
+    const lowStockProducts = allProducts.filter((p) => p.active !== false && p.stock <= 5);
+    const paidOrders = allOrders.filter((o) =>
+      o.status === "paid" || o.status === "processing" || o.status === "shipped" || o.status === "delivered"
+    );
+    const totalRevenue = paidOrders.reduce((sum, o) => sum + o.totalAmount, 0);
+    const pendingOrders = allOrders.filter((o) => o.status === "awaiting_payment" || o.status === "processing").length;
+
+    const categoryCounts: Record<string, number> = {};
+    for (const art of allArticles) {
+      categoryCounts[art.category] = (categoryCounts[art.category] ?? 0) + 1;
+    }
+
+    res.json({
+      stats: {
+        totalArticles: allArticles.length,
+        publishedArticles,
+        draftArticles,
+        totalProducts: allProducts.length,
+        lowStockCount: lowStockProducts.length,
+        totalOrders: allOrders.length,
+        paidOrdersCount: paidOrders.length,
+        pendingOrders,
+        totalRevenue,
+        newsletterCount: allSubscribers.length,
+        activeDiscounts: allDiscounts.filter((d) => d.active).length,
+        adminUsersCount: allUsers.length,
+      },
+      categoryCounts,
+      recentOrders: allOrders.slice(0, 5),
+      lowStockProducts: lowStockProducts.slice(0, 5),
+      recentAudit: allAudit,
+    });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
   }
-
-  res.json({
-    metrics: {
-      totalArticles: db.articles.length,
-      publishedArticles: db.articles.filter((a) => (a.status ?? "published") === "published").length,
-      draftArticles: db.articles.filter((a) => a.status === "draft").length,
-      totalProducts: db.products.length,
-      lowStockProducts,
-      totalOrders: db.orders.length,
-      pendingOrders,
-      totalRevenue,
-      newsletterCount: db.newsletter.length,
-      activeDiscounts: db.discounts.filter((d) => d.active).length,
-      adminUsersCount: db.users.length,
-    },
-    categoryBreakdown,
-    recentOrders: db.orders.slice(0, 5),
-    lowStockList: db.products.filter((p) => p.active !== false && p.stock <= 10).slice(0, 5),
-  });
 });
 
-// ---- Articles CRUD ----
-app.get("/api/admin/articles", requireAuth, requireRoles("super_admin", "editor"), (_req: AuthedRequest, res: Response) => {
-  res.json({ articles: db.articles });
+// ==================== ADMIN ARTICLES CRUD ====================
+
+app.get("/api/admin/articles", requireAuth, requireRoles("super_admin", "editor"), async (_req: AuthedRequest, res: Response) => {
+  try {
+    res.json({ articles: await listArticles(false) });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
 });
 
-app.post("/api/admin/articles", requireAuth, requireRoles("super_admin", "editor"), (req: AuthedRequest, res: Response) => {
-  const body = req.body ?? {};
-  const title = String(body.title ?? "").trim();
-  const category = String(body.category ?? "") as CategoryId;
-  if (title.length < 4) {
-    return res.status(400).json({ error: "تیتر مطلب حداقل باید ۴ کاراکتر باشد." });
-  }
-  if (!VALID_CATEGORIES.has(category)) {
-    return res.status(400).json({ error: "دسته‌بندی انتخاب‌شده معتبر نیست." });
-  }
-  const image = String(body.image ?? "").trim();
-  if (image && !isSafeMediaUrl(image)) {
-    return res.status(400).json({ error: "نشانی تصویر باید با http/https یا مسیر داخلی مجاز شروع شود." });
-  }
-  const contentBlocks: ArticleBlock[] = Array.isArray(body.content)
-    ? body.content
-        .map((b: unknown) => {
-          const obj = b as { type?: string; text?: string };
-          const text = String(obj?.text ?? "").trim();
-          const type = obj?.type === "heading" || obj?.type === "quote" ? obj.type : "paragraph";
-          return text ? { type, text: text.slice(0, 4000) } : null;
-        })
-        .filter(Boolean) as ArticleBlock[]
-    : [];
+app.post("/api/admin/articles", requireAuth, requireRoles("super_admin", "editor"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const body = req.body ?? {};
+    const title = String(body.title ?? "").trim();
+    const category = String(body.category ?? "").trim() as CategoryId;
 
-  if (contentBlocks.length === 0) {
-    return res.status(400).json({ error: "متن مطلب نمی‌تواند خالی باشد." });
+    if (!title || title.length < 3) {
+      return res.status(400).json({ error: "تیتر مقاله حداقل باید ۳ کاراکتر باشد." });
+    }
+    if (!VALID_CATEGORIES.has(category)) {
+      return res.status(400).json({ error: "دسته‌بندی انتخاب‌شده معتبر نیست." });
+    }
+    const image = String(body.image ?? "").trim();
+    if (!isSafeMediaUrl(image)) {
+      return res.status(400).json({ error: "نشانی تصویر مقاله معتبر نیست." });
+    }
+
+    const baseId = sanitizeId(body.id || "", "article");
+    const existing = await getArticleById(baseId);
+    const id = existing ? `${baseId}-${crypto.randomBytes(2).toString("hex")}` : baseId;
+
+    const blocks: ArticleBlock[] = Array.isArray(body.content)
+      ? body.content
+          .map((b: Record<string, unknown>) => ({
+            type: b?.type === "heading" || b?.type === "quote" ? b.type : "paragraph",
+            text: String(b?.text ?? "").trim(),
+          }))
+          .filter((b: ArticleBlock) => b.text.length > 0)
+      : [];
+
+    const keyTakeaways = Array.isArray(body.keyTakeaways)
+      ? body.keyTakeaways.map((k: unknown) => String(k).trim()).filter(Boolean).slice(0, 6)
+      : [];
+
+    const article: Article = {
+      id,
+      title: title.slice(0, 220),
+      subtitle: String(body.subtitle ?? "").trim().slice(0, 420),
+      category,
+      author: String(body.author ?? req.admin!.name).trim().slice(0, 100),
+      date: String(body.date ?? "به‌تازگی").trim().slice(0, 40),
+      readTime: String(body.readTime ?? "۵ دقیقه").trim().slice(0, 40),
+      image: image || undefined,
+      imageCaption: String(body.imageCaption ?? "").trim().slice(0, 240) || undefined,
+      accentTone: String(body.accentTone ?? "teal").trim().slice(0, 24),
+      featured: Boolean(body.featured),
+      status: body.status === "draft" ? "draft" : "published",
+      summary: String(body.summary ?? "").trim().slice(0, 800),
+      keyTakeaways,
+      content: blocks.length ? blocks : [{ type: "paragraph", text: String(body.summary ?? title).trim() }],
+      updatedAt: new Date().toISOString(),
+    };
+
+    const saved = await createArticleRecord(article);
+    await audit(req.admin!, "create_article", saved.id, `ایجاد مطلب «${saved.title}»`);
+    return res.status(201).json({ article: saved });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
   }
-
-  let id = sanitizeId(String(body.id ?? ""), "art");
-  if (db.articles.some((a) => a.id === id)) {
-    id = `${id}-${crypto.randomBytes(2).toString("hex")}`;
-  }
-
-  const article: Article = {
-    id,
-    title: title.slice(0, 220),
-    subtitle: String(body.subtitle ?? "").trim().slice(0, 500),
-    category,
-    author: String(body.author ?? req.admin!.name).trim().slice(0, 80) || req.admin!.name,
-    date: String(body.date ?? new Date().toLocaleDateString("fa-IR")).trim().slice(0, 40),
-    readTime: String(body.readTime ?? "۵ دقیقه").trim().slice(0, 30),
-    image: image || undefined,
-    imageCaption: String(body.imageCaption ?? "").trim().slice(0, 220) || undefined,
-    accentTone: ["teal", "magenta", "slate", "umber"].includes(String(body.accentTone))
-      ? String(body.accentTone)
-      : "teal",
-    featured: Boolean(body.featured),
-    status: body.status === "draft" ? "draft" : "published",
-    summary: String(body.summary ?? "").trim().slice(0, 600) || String(body.subtitle ?? "").trim().slice(0, 300),
-    keyTakeaways: Array.isArray(body.keyTakeaways)
-      ? body.keyTakeaways.map((k: unknown) => String(k ?? "").trim()).filter(Boolean).slice(0, 8)
-      : [],
-    content: contentBlocks,
-    updatedAt: new Date().toISOString(),
-  };
-
-  db.articles.unshift(article);
-  recordAudit(req.admin!, "create_article", article.id, `ایجاد مطلب: ${article.title}`);
-  saveDatabase(db);
-  return res.status(201).json({ article });
 });
 
-app.put("/api/admin/articles/:id", requireAuth, requireRoles("super_admin", "editor"), (req: AuthedRequest, res: Response) => {
-  const idx = db.articles.findIndex((a) => a.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ error: "مطلب مورد نظر یافت نشد." });
+app.put("/api/admin/articles/:id", requireAuth, requireRoles("super_admin", "editor"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const existing = await getArticleById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ error: "مقاله مورد نظر یافت نشد." });
+    }
+    const body = req.body ?? {};
+    const title = body.title !== undefined ? String(body.title).trim() : existing.title;
+    const category = (body.category !== undefined ? String(body.category).trim() : existing.category) as CategoryId;
 
-  const existing = db.articles[idx];
-  const body = req.body ?? {};
-  const title = body.title !== undefined ? String(body.title).trim() : existing.title;
-  const category = body.category !== undefined ? (String(body.category) as CategoryId) : existing.category;
-  if (title.length < 4) return res.status(400).json({ error: "تیتر مطلب حداقل باید ۴ کاراکتر باشد." });
-  if (!VALID_CATEGORIES.has(category)) return res.status(400).json({ error: "دسته‌بندی نامعتبر است." });
+    if (!title || title.length < 3) {
+      return res.status(400).json({ error: "تیتر مقاله حداقل باید ۳ کاراکتر باشد." });
+    }
+    if (!VALID_CATEGORIES.has(category)) {
+      return res.status(400).json({ error: "دسته‌بندی انتخاب‌شده معتبر نیست." });
+    }
+    const image = body.image !== undefined ? String(body.image).trim() : existing.image ?? "";
+    if (!isSafeMediaUrl(image)) {
+      return res.status(400).json({ error: "نشانی تصویر مقاله معتبر نیست." });
+    }
 
-  const image = body.image !== undefined ? String(body.image).trim() : existing.image ?? "";
-  if (image && !isSafeMediaUrl(image)) {
-    return res.status(400).json({ error: "نشانی تصویر نامعتبر است." });
+    const blocks: ArticleBlock[] = Array.isArray(body.content)
+      ? body.content
+          .map((b: Record<string, unknown>) => ({
+            type: b?.type === "heading" || b?.type === "quote" ? b.type : "paragraph",
+            text: String(b?.text ?? "").trim(),
+          }))
+          .filter((b: ArticleBlock) => b.text.length > 0)
+      : existing.content;
+
+    const keyTakeaways = Array.isArray(body.keyTakeaways)
+      ? body.keyTakeaways.map((k: unknown) => String(k).trim()).filter(Boolean).slice(0, 6)
+      : existing.keyTakeaways;
+
+    const updated = await updateArticleRecord(req.params.id, {
+      title: title.slice(0, 220),
+      subtitle: body.subtitle !== undefined ? String(body.subtitle).trim().slice(0, 420) : existing.subtitle,
+      category,
+      author: body.author !== undefined ? String(body.author).trim().slice(0, 100) : existing.author,
+      date: body.date !== undefined ? String(body.date).trim().slice(0, 40) : existing.date,
+      readTime: body.readTime !== undefined ? String(body.readTime).trim().slice(0, 40) : existing.readTime,
+      image: image || undefined,
+      imageCaption: body.imageCaption !== undefined ? String(body.imageCaption).trim().slice(0, 240) || undefined : existing.imageCaption,
+      accentTone: body.accentTone !== undefined ? String(body.accentTone).trim().slice(0, 24) : existing.accentTone,
+      featured: body.featured !== undefined ? Boolean(body.featured) : existing.featured,
+      status: body.status === "draft" ? "draft" : body.status === "published" ? "published" : existing.status ?? "published",
+      summary: body.summary !== undefined ? String(body.summary).trim().slice(0, 800) : existing.summary,
+      keyTakeaways,
+      content: blocks.length ? blocks : existing.content,
+    });
+
+    await audit(req.admin!, "update_article", updated!.id, `ویرایش مطلب «${updated!.title}»`);
+    return res.json({ article: updated });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
   }
-
-  const updated: Article = {
-    ...existing,
-    title: title.slice(0, 220),
-    subtitle: body.subtitle !== undefined ? String(body.subtitle).trim().slice(0, 500) : existing.subtitle,
-    category,
-    author: body.author !== undefined ? String(body.author).trim().slice(0, 80) : existing.author,
-    date: body.date !== undefined ? String(body.date).trim().slice(0, 40) : existing.date,
-    readTime: body.readTime !== undefined ? String(body.readTime).trim().slice(0, 30) : existing.readTime,
-    image: image || undefined,
-    imageCaption: body.imageCaption !== undefined ? String(body.imageCaption).trim().slice(0, 220) || undefined : existing.imageCaption,
-    accentTone: body.accentTone && ["teal", "magenta", "slate", "umber"].includes(String(body.accentTone))
-      ? String(body.accentTone)
-      : existing.accentTone,
-    featured: body.featured !== undefined ? Boolean(body.featured) : existing.featured,
-    status: body.status === "draft" || body.status === "published" ? body.status : existing.status ?? "published",
-    summary: body.summary !== undefined ? String(body.summary).trim().slice(0, 600) : existing.summary,
-    keyTakeaways: Array.isArray(body.keyTakeaways)
-      ? body.keyTakeaways.map((k: unknown) => String(k ?? "").trim()).filter(Boolean).slice(0, 8)
-      : existing.keyTakeaways,
-    content: Array.isArray(body.content)
-      ? (body.content
-          .map((b: unknown) => {
-            const obj = b as { type?: string; text?: string };
-            const text = String(obj?.text ?? "").trim();
-            const type = obj?.type === "heading" || obj?.type === "quote" ? obj.type : "paragraph";
-            return text ? { type, text: text.slice(0, 4000) } : null;
-          })
-          .filter(Boolean) as ArticleBlock[])
-      : existing.content,
-    updatedAt: new Date().toISOString(),
-  };
-
-  db.articles[idx] = updated;
-  recordAudit(req.admin!, "update_article", updated.id, `ویرایش مطلب: ${updated.title}`);
-  saveDatabase(db);
-  return res.json({ article: updated });
 });
 
-app.delete("/api/admin/articles/:id", requireAuth, requireRoles("super_admin", "editor"), (req: AuthedRequest, res: Response) => {
-  const idx = db.articles.findIndex((a) => a.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ error: "مطلب مورد نظر یافت نشد." });
-  const [removed] = db.articles.splice(idx, 1);
-  recordAudit(req.admin!, "delete_article", removed.id, `حذف مطلب: ${removed.title}`);
-  saveDatabase(db);
-  return res.json({ ok: true });
+app.delete("/api/admin/articles/:id", requireAuth, requireRoles("super_admin", "editor"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const removed = await deleteArticleRecord(req.params.id);
+    if (!removed) {
+      return res.status(404).json({ error: "مقاله مورد نظر یافت نشد." });
+    }
+    await audit(req.admin!, "delete_article", removed.id, `حذف مطلب «${removed.title}»`);
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
 });
 
-// ---- Products CRUD ----
-app.get("/api/admin/products", requireAuth, requireRoles("super_admin", "store_manager"), (_req: AuthedRequest, res: Response) => {
-  res.json({ products: db.products });
+// ==================== ADMIN PRODUCTS CRUD ====================
+
+app.get("/api/admin/products", requireAuth, requireRoles("super_admin", "store_manager"), async (_req: AuthedRequest, res: Response) => {
+  try {
+    res.json({ products: await listProducts(false) });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
 });
 
-app.post("/api/admin/products", requireAuth, requireRoles("super_admin", "store_manager"), (req: AuthedRequest, res: Response) => {
-  const body = req.body ?? {};
-  const title = String(body.title ?? "").trim();
-  const category = String(body.category ?? "") as Exclude<ProductCategoryId, "all">;
-  const price = Math.round(Number(body.price));
-  const stock = Math.max(0, Math.floor(Number(body.stock ?? 0)));
-  if (title.length < 3) return res.status(400).json({ error: "نام محصول حداقل باید ۳ کاراکتر باشد." });
-  if (!VALID_PRODUCT_CATEGORIES.has(category)) return res.status(400).json({ error: "دسته محصول معتبر نیست." });
-  if (!Number.isFinite(price) || price < 1000) return res.status(400).json({ error: "قیمت محصول معتبر نیست." });
-  const image = String(body.image ?? "").trim();
-  if (image && !isSafeMediaUrl(image)) return res.status(400).json({ error: "نشانی تصویر محصول معتبر نیست." });
+app.post("/api/admin/products", requireAuth, requireRoles("super_admin", "store_manager"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const body = req.body ?? {};
+    const title = String(body.title ?? "").trim();
+    const category = String(body.category ?? "").trim() as Exclude<ProductCategoryId, "all">;
+    if (!title || title.length < 2) {
+      return res.status(400).json({ error: "نام محصول حداقل باید ۲ کاراکتر باشد." });
+    }
+    if (!VALID_PRODUCT_CATEGORIES.has(category)) {
+      return res.status(400).json({ error: "دسته‌بندی محصول معتبر نیست." });
+    }
+    const image = String(body.image ?? "").trim();
+    if (!isSafeMediaUrl(image)) {
+      return res.status(400).json({ error: "نشانی تصویر محصول معتبر نیست." });
+    }
+    const price = Math.max(0, Math.round(Number(body.price ?? 0)));
+    const oldPriceRaw = body.oldPrice !== undefined && body.oldPrice !== "" ? Math.round(Number(body.oldPrice)) : undefined;
+    const stock = Math.max(0, Math.round(Number(body.stock ?? 0)));
 
-  let id = sanitizeId(String(body.id ?? ""), "prd");
-  if (db.products.some((p) => p.id === id)) id = `${id}-${crypto.randomBytes(2).toString("hex")}`;
+    const baseId = sanitizeId(body.id || "", "product");
+    const existing = await getProductById(baseId);
+    const id = existing ? `${baseId}-${crypto.randomBytes(2).toString("hex")}` : baseId;
 
-  const oldPriceRaw = Number(body.oldPrice);
-  const product: Product = {
-    id,
-    title: title.slice(0, 160),
-    authorOrMaker: String(body.authorOrMaker ?? "").trim().slice(0, 140),
-    category,
-    categoryLabel: String(body.categoryLabel ?? "").trim().slice(0, 60) || "محصول فرهنگی",
-    price,
-    oldPrice: Number.isFinite(oldPriceRaw) && oldPriceRaw > price ? Math.round(oldPriceRaw) : undefined,
-    stock,
-    stockLabel: stockLabelFor(stock),
-    image: image || undefined,
-    coverVariant: VALID_COVER_VARIANTS.has(String(body.coverVariant))
-      ? (String(body.coverVariant) as Product["coverVariant"])
-      : "slate",
-    coverEdition: String(body.coverEdition ?? "").trim().slice(0, 60) || undefined,
-    coverSubtitle: String(body.coverSubtitle ?? "").trim().slice(0, 120) || undefined,
-    synopsis: String(body.synopsis ?? "").trim().slice(0, 1500),
-    specs: Array.isArray(body.specs)
+    const specs = Array.isArray(body.specs)
       ? body.specs
-          .map((s: unknown) => {
-            const obj = s as { label?: string; value?: string };
-            const label = String(obj?.label ?? "").trim();
-            const value = String(obj?.value ?? "").trim();
-            return label && value ? { label: label.slice(0, 60), value: value.slice(0, 160) } : null;
-          })
-          .filter(Boolean) as Array<{ label: string; value: string }>
-      : [],
-    featured: Boolean(body.featured),
-    active: body.active !== false,
-  };
+          .map((s: Record<string, unknown>) => ({
+            label: String(s?.label ?? "").trim(),
+            value: String(s?.value ?? "").trim(),
+          }))
+          .filter((s: { label: string; value: string }) => s.label && s.value)
+          .slice(0, 12)
+      : [];
 
-  db.products.unshift(product);
-  recordAudit(req.admin!, "create_product", product.id, `افزودن محصول: ${product.title}`);
-  saveDatabase(db);
-  return res.status(201).json({ product });
-});
+    const product: Product = {
+      id,
+      title: title.slice(0, 180),
+      authorOrMaker: String(body.authorOrMaker ?? "").trim().slice(0, 120),
+      category,
+      categoryLabel: String(body.categoryLabel ?? "").trim().slice(0, 80) || "انتشارات ویراگستر",
+      price,
+      oldPrice: oldPriceRaw && oldPriceRaw > price ? oldPriceRaw : undefined,
+      stock,
+      stockLabel: stockLabelFor(stock),
+      image: image || undefined,
+      coverVariant: VALID_COVER_VARIANTS.has(String(body.coverVariant)) ? body.coverVariant : "slate",
+      coverEdition: String(body.coverEdition ?? "").trim().slice(0, 60) || undefined,
+      coverSubtitle: String(body.coverSubtitle ?? "").trim().slice(0, 120) || undefined,
+      synopsis: String(body.synopsis ?? "").trim().slice(0, 1000),
+      specs,
+      featured: Boolean(body.featured),
+      active: body.active !== false,
+    };
 
-app.put("/api/admin/products/:id", requireAuth, requireRoles("super_admin", "store_manager"), (req: AuthedRequest, res: Response) => {
-  const idx = db.products.findIndex((p) => p.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ error: "محصول مورد نظر یافت نشد." });
-
-  const existing = db.products[idx];
-  const body = req.body ?? {};
-  const title = body.title !== undefined ? String(body.title).trim() : existing.title;
-  const price = body.price !== undefined ? Math.round(Number(body.price)) : existing.price;
-  const stock = body.stock !== undefined ? Math.max(0, Math.floor(Number(body.stock))) : existing.stock;
-  const category = body.category !== undefined ? (String(body.category) as Exclude<ProductCategoryId, "all">) : existing.category;
-  const image = body.image !== undefined ? String(body.image).trim() : existing.image ?? "";
-
-  if (title.length < 3) return res.status(400).json({ error: "نام محصول نامعتبر است." });
-  if (!VALID_PRODUCT_CATEGORIES.has(category)) return res.status(400).json({ error: "دسته محصول نامعتبر است." });
-  if (!Number.isFinite(price) || price < 1000) return res.status(400).json({ error: "قیمت محصول نامعتبر است." });
-  if (image && !isSafeMediaUrl(image)) return res.status(400).json({ error: "نشانی تصویر نامعتبر است." });
-
-  const oldPriceRaw = body.oldPrice !== undefined ? Number(body.oldPrice) : existing.oldPrice ?? 0;
-
-  const updated: Product = {
-    ...existing,
-    title: title.slice(0, 160),
-    authorOrMaker: body.authorOrMaker !== undefined ? String(body.authorOrMaker).trim().slice(0, 140) : existing.authorOrMaker,
-    category,
-    categoryLabel: body.categoryLabel !== undefined ? String(body.categoryLabel).trim().slice(0, 60) : existing.categoryLabel,
-    price,
-    oldPrice: Number.isFinite(oldPriceRaw) && oldPriceRaw > price ? Math.round(oldPriceRaw) : undefined,
-    stock,
-    stockLabel: stockLabelFor(stock),
-    image: image || undefined,
-    coverVariant: body.coverVariant && VALID_COVER_VARIANTS.has(String(body.coverVariant))
-      ? (String(body.coverVariant) as Product["coverVariant"])
-      : existing.coverVariant,
-    coverEdition: body.coverEdition !== undefined ? String(body.coverEdition).trim().slice(0, 60) || undefined : existing.coverEdition,
-    coverSubtitle: body.coverSubtitle !== undefined ? String(body.coverSubtitle).trim().slice(0, 120) || undefined : existing.coverSubtitle,
-    synopsis: body.synopsis !== undefined ? String(body.synopsis).trim().slice(0, 1500) : existing.synopsis,
-    specs: Array.isArray(body.specs)
-      ? (body.specs
-          .map((s: unknown) => {
-            const obj = s as { label?: string; value?: string };
-            const label = String(obj?.label ?? "").trim();
-            const value = String(obj?.value ?? "").trim();
-            return label && value ? { label: label.slice(0, 60), value: value.slice(0, 160) } : null;
-          })
-          .filter(Boolean) as Array<{ label: string; value: string }>)
-      : existing.specs,
-    featured: body.featured !== undefined ? Boolean(body.featured) : existing.featured,
-    active: body.active !== undefined ? Boolean(body.active) : existing.active ?? true,
-  };
-
-  db.products[idx] = updated;
-  recordAudit(req.admin!, "update_product", updated.id, `ویرایش محصول: ${updated.title}`);
-  saveDatabase(db);
-  return res.json({ product: updated });
-});
-
-app.delete("/api/admin/products/:id", requireAuth, requireRoles("super_admin", "store_manager"), (req: AuthedRequest, res: Response) => {
-  const idx = db.products.findIndex((p) => p.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ error: "محصول مورد نظر یافت نشد." });
-  const [removed] = db.products.splice(idx, 1);
-  recordAudit(req.admin!, "delete_product", removed.id, `حذف محصول: ${removed.title}`);
-  saveDatabase(db);
-  return res.json({ ok: true });
-});
-
-// ---- Orders ----
-app.get("/api/admin/orders", requireAuth, requireRoles("super_admin", "store_manager"), (_req: AuthedRequest, res: Response) => {
-  res.json({ orders: db.orders });
-});
-
-app.patch("/api/admin/orders/:orderId/status", requireAuth, requireRoles("super_admin", "store_manager"), (req: AuthedRequest, res: Response) => {
-  const order = db.orders.find((o) => o.orderId === req.params.orderId);
-  if (!order) return res.status(404).json({ error: "سفارش مورد نظر یافت نشد." });
-  const nextStatus = String(req.body?.status ?? "") as OrderStatus;
-  if (!VALID_ORDER_STATUSES.has(nextStatus)) {
-    return res.status(400).json({ error: "وضعیت سفارش نامعتبر است." });
+    const saved = await createProductRecord(product);
+    await audit(req.admin!, "create_product", saved.id, `افزودن محصول «${saved.title}»`);
+    return res.status(201).json({ product: saved });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
   }
-  const prevStatus = order.status;
-  // Restore stock if cancelling a paid/processing order
-  if (nextStatus === "cancelled" && ["paid", "processing", "shipped"].includes(prevStatus)) {
-    for (const line of order.items) {
-      const product = db.products.find((p) => p.id === line.id);
-      if (product) {
-        product.stock += line.quantity;
-        product.stockLabel = stockLabelFor(product.stock);
+});
+
+app.put("/api/admin/products/:id", requireAuth, requireRoles("super_admin", "store_manager"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const existing = await getProductById(req.params.id);
+    if (!existing) {
+      return res.status(404).json({ error: "محصول مورد نظر یافت نشد." });
+    }
+    const body = req.body ?? {};
+    const title = body.title !== undefined ? String(body.title).trim() : existing.title;
+    const category = (body.category !== undefined ? String(body.category).trim() : existing.category) as Exclude<ProductCategoryId, "all">;
+    if (!title || title.length < 2) {
+      return res.status(400).json({ error: "نام محصول حداقل باید ۲ کاراکتر باشد." });
+    }
+    if (!VALID_PRODUCT_CATEGORIES.has(category)) {
+      return res.status(400).json({ error: "دسته‌بندی محصول معتبر نیست." });
+    }
+    const image = body.image !== undefined ? String(body.image).trim() : existing.image ?? "";
+    if (!isSafeMediaUrl(image)) {
+      return res.status(400).json({ error: "نشانی تصویر محصول معتبر نیست." });
+    }
+    const price = body.price !== undefined ? Math.max(0, Math.round(Number(body.price))) : existing.price;
+    const oldPriceRaw =
+      body.oldPrice !== undefined
+        ? body.oldPrice === "" || body.oldPrice === null
+          ? undefined
+          : Math.round(Number(body.oldPrice))
+        : existing.oldPrice;
+    const stock = body.stock !== undefined ? Math.max(0, Math.round(Number(body.stock))) : existing.stock;
+
+    const specs = Array.isArray(body.specs)
+      ? body.specs
+          .map((s: Record<string, unknown>) => ({
+            label: String(s?.label ?? "").trim(),
+            value: String(s?.value ?? "").trim(),
+          }))
+          .filter((s: { label: string; value: string }) => s.label && s.value)
+          .slice(0, 12)
+      : existing.specs;
+
+    const updated = await updateProductRecord(req.params.id, {
+      title: title.slice(0, 180),
+      authorOrMaker: body.authorOrMaker !== undefined ? String(body.authorOrMaker).trim().slice(0, 120) : existing.authorOrMaker,
+      category,
+      categoryLabel: body.categoryLabel !== undefined ? String(body.categoryLabel).trim().slice(0, 80) : existing.categoryLabel,
+      price,
+      oldPrice: oldPriceRaw && oldPriceRaw > price ? oldPriceRaw : undefined,
+      stock,
+      stockLabel: stockLabelFor(stock),
+      image: image || undefined,
+      coverVariant:
+        body.coverVariant !== undefined && VALID_COVER_VARIANTS.has(String(body.coverVariant))
+          ? body.coverVariant
+          : existing.coverVariant,
+      coverEdition: body.coverEdition !== undefined ? String(body.coverEdition).trim().slice(0, 60) || undefined : existing.coverEdition,
+      coverSubtitle: body.coverSubtitle !== undefined ? String(body.coverSubtitle).trim().slice(0, 120) || undefined : existing.coverSubtitle,
+      synopsis: body.synopsis !== undefined ? String(body.synopsis).trim().slice(0, 1000) : existing.synopsis,
+      specs,
+      featured: body.featured !== undefined ? Boolean(body.featured) : existing.featured,
+      active: body.active !== undefined ? Boolean(body.active) : existing.active ?? true,
+    });
+
+    await audit(req.admin!, "update_product", updated!.id, `ویرایش محصول «${updated!.title}»`);
+    return res.json({ product: updated });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.delete("/api/admin/products/:id", requireAuth, requireRoles("super_admin", "store_manager"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const removed = await deleteProductRecord(req.params.id);
+    if (!removed) {
+      return res.status(404).json({ error: "محصول مورد نظر یافت نشد." });
+    }
+    await audit(req.admin!, "delete_product", removed.id, `حذف محصول «${removed.title}»`);
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+// ==================== ADMIN ORDERS ====================
+
+app.get("/api/admin/orders", requireAuth, requireRoles("super_admin", "store_manager"), async (_req: AuthedRequest, res: Response) => {
+  try {
+    res.json({ orders: await listOrders() });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.patch("/api/admin/orders/:orderId/status", requireAuth, requireRoles("super_admin", "store_manager"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const order = await getOrderById(req.params.orderId);
+    if (!order) return res.status(404).json({ error: "سفارش مورد نظر یافت نشد." });
+    const status = String(req.body?.status ?? "").trim() as OrderStatus;
+    if (!VALID_ORDER_STATUSES.has(status)) {
+      return res.status(400).json({ error: "وضعیت سفارش نامعتبر است." });
+    }
+
+    const prevStatus = order.status;
+    if (status === "cancelled" && (prevStatus === "paid" || prevStatus === "processing")) {
+      for (const line of order.items) {
+        const prod = await getProductById(line.id);
+        if (prod) {
+          const nextStock = prod.stock + line.quantity;
+          await updateProductRecord(prod.id, { stock: nextStock, stockLabel: stockLabelFor(nextStock) });
+        }
       }
     }
+
+    const updated = await updateOrderRecord(order.orderId, { status });
+    await audit(req.admin!, "update_order_status", order.orderId, `تغییر وضعیت سفارش از ${prevStatus} به ${status}`);
+    return res.json({ order: updated });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
   }
-  order.status = nextStatus;
-  recordAudit(req.admin!, "update_order_status", order.orderId, `تغییر وضعیت از ${prevStatus} به ${nextStatus}`);
-  saveDatabase(db);
-  return res.json({ order });
 });
 
-app.delete("/api/admin/orders/:orderId", requireAuth, requireRoles("super_admin"), (req: AuthedRequest, res: Response) => {
-  const idx = db.orders.findIndex((o) => o.orderId === req.params.orderId);
-  if (idx === -1) return res.status(404).json({ error: "سفارش مورد نظر یافت نشد." });
-  const [removed] = db.orders.splice(idx, 1);
-  recordAudit(req.admin!, "delete_order", removed.orderId, `حذف سفارش ${removed.orderId}`);
-  saveDatabase(db);
-  return res.json({ ok: true });
-});
-
-// ---- Discounts ----
-app.get("/api/admin/discounts", requireAuth, requireRoles("super_admin", "store_manager"), (_req: AuthedRequest, res: Response) => {
-  res.json({ discounts: db.discounts });
-});
-
-app.post("/api/admin/discounts", requireAuth, requireRoles("super_admin", "store_manager"), (req: AuthedRequest, res: Response) => {
-  const code = String(req.body?.code ?? "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
-  const percent = Number(req.body?.percent ?? 0);
-  if (code.length < 3 || code.length > 24) {
-    return res.status(400).json({ error: "کد تخفیف باید بین ۳ تا ۲۴ حرف انگلیسی یا عدد باشد." });
+app.delete("/api/admin/orders/:orderId", requireAuth, requireRoles("super_admin"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const removed = await deleteOrderRecord(req.params.orderId);
+    if (!removed) return res.status(404).json({ error: "سفارش مورد نظر یافت نشد." });
+    await audit(req.admin!, "delete_order", removed.orderId, `حذف سفارش ${removed.orderId}`);
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
   }
-  if (!Number.isFinite(percent) || percent < 1 || percent > 90) {
-    return res.status(400).json({ error: "درصد تخفیف باید بین ۱ تا ۹۰ باشد." });
+});
+
+// ==================== ADMIN DISCOUNTS ====================
+
+app.get("/api/admin/discounts", requireAuth, requireRoles("super_admin", "store_manager"), async (_req: AuthedRequest, res: Response) => {
+  try {
+    res.json({ discounts: await listDiscounts() });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
   }
-  if (db.discounts.some((d) => d.code === code)) {
-    return res.status(409).json({ error: "این کد تخفیف قبلاً ثبت شده است." });
+});
+
+app.post("/api/admin/discounts", requireAuth, requireRoles("super_admin", "store_manager"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const code = String(req.body?.code ?? "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+    const percent = Number(req.body?.percent ?? 0);
+    if (code.length < 3 || code.length > 24) {
+      return res.status(400).json({ error: "کد تخفیف باید بین ۳ تا ۲۴ کاراکتر انگلیسی یا عدد باشد." });
+    }
+    if (!Number.isFinite(percent) || percent < 1 || percent > 90) {
+      return res.status(400).json({ error: "درصد تخفیف باید بین ۱ تا ۹۰ باشد." });
+    }
+    if (await getDiscountByCode(code)) {
+      return res.status(409).json({ error: "این کد تخفیف قبلاً ثبت شده است." });
+    }
+    const discount = await createDiscountRecord({
+      code,
+      rate: Math.round(percent) / 100,
+      active: req.body?.active !== false,
+      description: String(req.body?.description ?? "").trim().slice(0, 140),
+    });
+    await audit(req.admin!, "create_discount", code, `ایجاد کد تخفیف ${percent}%`);
+    return res.status(201).json({ discount });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
   }
-  const discount: DiscountCode = {
-    code,
-    rate: Math.round(percent) / 100,
-    active: true,
-    description: String(req.body?.description ?? "").trim().slice(0, 120),
-    usedCount: 0,
-    createdAt: new Date().toISOString(),
-  };
-  db.discounts.unshift(discount);
-  recordAudit(req.admin!, "create_discount", code, `ایجاد کد تخفیف ${percent}%`);
-  saveDatabase(db);
-  return res.status(201).json({ discount });
 });
 
-app.patch("/api/admin/discounts/:code", requireAuth, requireRoles("super_admin", "store_manager"), (req: AuthedRequest, res: Response) => {
-  const code = String(req.params.code ?? "").toUpperCase();
-  const discount = db.discounts.find((d) => d.code === code);
-  if (!discount) return res.status(404).json({ error: "کد تخفیف یافت نشد." });
-  if (typeof req.body?.active === "boolean") discount.active = req.body.active;
-  if (req.body?.percent !== undefined) {
-    const pct = Number(req.body.percent);
-    if (Number.isFinite(pct) && pct >= 1 && pct <= 90) discount.rate = Math.round(pct) / 100;
+app.patch("/api/admin/discounts/:code", requireAuth, requireRoles("super_admin", "store_manager"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const code = req.params.code.toUpperCase();
+    const existing = await getDiscountByCode(code);
+    if (!existing) return res.status(404).json({ error: "کد تخفیف یافت نشد." });
+
+    const patch: Partial<{ active: boolean; rate: number; description: string }> = {};
+    if (req.body?.active !== undefined) patch.active = Boolean(req.body.active);
+    if (req.body?.percent !== undefined) {
+      const p = Number(req.body.percent);
+      if (Number.isFinite(p) && p >= 1 && p <= 90) patch.rate = Math.round(p) / 100;
+    }
+    if (req.body?.description !== undefined) {
+      patch.description = String(req.body.description).trim().slice(0, 140);
+    }
+    const updated = await updateDiscountRecord(code, patch);
+    await audit(req.admin!, "update_discount", code, `تغییر وضعیت کد تخفیف (${updated!.active ? "فعال" : "غیرفعال"})`);
+    return res.json({ discount: updated });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
   }
-  recordAudit(req.admin!, "update_discount", code, `به‌روزرسانی وضعیت کد تخفیف: ${discount.active ? "فعال" : "غیرفعال"}`);
-  saveDatabase(db);
-  return res.json({ discount });
 });
 
-app.delete("/api/admin/discounts/:code", requireAuth, requireRoles("super_admin", "store_manager"), (req: AuthedRequest, res: Response) => {
-  const code = String(req.params.code ?? "").toUpperCase();
-  const idx = db.discounts.findIndex((d) => d.code === code);
-  if (idx === -1) return res.status(404).json({ error: "کد تخفیف یافت نشد." });
-  db.discounts.splice(idx, 1);
-  recordAudit(req.admin!, "delete_discount", code, `حذف کد تخفیف ${code}`);
-  saveDatabase(db);
-  return res.json({ ok: true });
-});
-
-// ---- Newsletter ----
-app.get("/api/admin/newsletter", requireAuth, requireRoles("super_admin", "editor"), (_req: AuthedRequest, res: Response) => {
-  res.json({ subscribers: db.newsletter });
-});
-
-app.delete("/api/admin/newsletter/:email", requireAuth, requireRoles("super_admin", "editor"), (req: AuthedRequest, res: Response) => {
-  const email = decodeURIComponent(String(req.params.email ?? "")).toLowerCase();
-  const idx = db.newsletter.findIndex((s) => s.email === email);
-  if (idx === -1) return res.status(404).json({ error: "مشترک یافت نشد." });
-  db.newsletter.splice(idx, 1);
-  recordAudit(req.admin!, "delete_subscriber", email, "حذف ایمیل از خبرنامه");
-  saveDatabase(db);
-  return res.json({ ok: true });
-});
-
-// ---- Settings ----
-app.get("/api/admin/settings", requireAuth, requireRoles("super_admin"), (_req: AuthedRequest, res: Response) => {
-  res.json({ settings: db.settings });
-});
-
-app.put("/api/admin/settings", requireAuth, requireRoles("super_admin"), (req: AuthedRequest, res: Response) => {
-  const b = req.body ?? {};
-  const threshold = Number(b.freeShippingThreshold);
-  const expressCost = Number(b.expressShippingCost);
-  const courierCost = Number(b.courierShippingCost);
-
-  db.settings = {
-    siteTitle: String(b.siteTitle ?? db.settings.siteTitle).trim().slice(0, 80) || db.settings.siteTitle,
-    tagline: String(b.tagline ?? db.settings.tagline).trim().slice(0, 140),
-    announcement: String(b.announcement ?? "").trim().slice(0, 220),
-    freeShippingThreshold: Number.isFinite(threshold) && threshold >= 0 ? Math.round(threshold) : db.settings.freeShippingThreshold,
-    expressShippingCost: Number.isFinite(expressCost) && expressCost >= 0 ? Math.round(expressCost) : db.settings.expressShippingCost,
-    courierShippingCost: Number.isFinite(courierCost) && courierCost >= 0 ? Math.round(courierCost) : db.settings.courierShippingCost,
-    newsletterEnabled: typeof b.newsletterEnabled === "boolean" ? b.newsletterEnabled : db.settings.newsletterEnabled,
-    contactEmail: String(b.contactEmail ?? db.settings.contactEmail).trim().slice(0, 120),
-    contactPhone: String(b.contactPhone ?? db.settings.contactPhone).trim().slice(0, 40),
-    footerCopyright: String(b.footerCopyright ?? db.settings.footerCopyright).trim().slice(0, 200),
-  };
-  recordAudit(req.admin!, "update_settings", "site_settings", "به‌روزرسانی تنظیمات عمومی سایت");
-  saveDatabase(db);
-  return res.json({ settings: db.settings });
-});
-
-// ---- Admin Users & Permissions (RBAC) ----
-app.get("/api/admin/users", requireAuth, requireRoles("super_admin"), (_req: AuthedRequest, res: Response) => {
-  res.json({ users: db.users.map(stripPassword) });
-});
-
-app.post("/api/admin/users", requireAuth, requireRoles("super_admin"), (req: AuthedRequest, res: Response) => {
-  const name = String(req.body?.name ?? "").trim();
-  const email = String(req.body?.email ?? "").trim().toLowerCase();
-  const role = String(req.body?.role ?? "editor") as AdminRole;
-  const password = String(req.body?.password ?? "");
-
-  if (name.length < 2) return res.status(400).json({ error: "نام کاربر حداقل باید ۲ کاراکتر باشد." });
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: "ایمیل معتبر نیست." });
-  if (!VALID_ROLES.has(role)) return res.status(400).json({ error: "نقش کاربری معتبر نیست." });
-  if (password.length < 8) return res.status(400).json({ error: "رمز عبور حداقل باید ۸ کاراکتر باشد." });
-  if (db.users.some((u) => u.email === email)) return res.status(409).json({ error: "کاربری با این ایمیل قبلاً ثبت شده است." });
-
-  const { salt, hash } = hashPassword(password);
-  const newUser: AdminUserRecord = {
-    id: `usr-${crypto.randomBytes(5).toString("hex")}`,
-    name: name.slice(0, 80),
-    email: email.slice(0, 120),
-    role,
-    active: true,
-    passwordSalt: salt,
-    passwordHash: hash,
-    createdAt: new Date().toISOString(),
-  };
-  db.users.push(newUser);
-  recordAudit(req.admin!, "create_user", newUser.email, `تعریف کاربر با نقش ${role}`);
-  saveDatabase(db);
-  return res.status(201).json({ user: stripPassword(newUser) });
-});
-
-app.patch("/api/admin/users/:id", requireAuth, requireRoles("super_admin"), (req: AuthedRequest, res: Response) => {
-  const user = db.users.find((u) => u.id === req.params.id);
-  if (!user) return res.status(404).json({ error: "کاربر مورد نظر یافت نشد." });
-
-  if (typeof req.body?.name === "string" && req.body.name.trim().length >= 2) {
-    user.name = req.body.name.trim().slice(0, 80);
+app.delete("/api/admin/discounts/:code", requireAuth, requireRoles("super_admin", "store_manager"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const code = req.params.code.toUpperCase();
+    const removed = await deleteDiscountRecord(code);
+    if (!removed) return res.status(404).json({ error: "کد تخفیف یافت نشد." });
+    await audit(req.admin!, "delete_discount", code, `حذف کد تخفیف ${code}`);
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
   }
-  if (req.body?.role && VALID_ROLES.has(String(req.body.role) as AdminRole)) {
-    const nextRole = String(req.body.role) as AdminRole;
-    if (user.role === "super_admin" && nextRole !== "super_admin") {
-      const activeSuperCount = db.users.filter((u) => u.role === "super_admin" && u.active).length;
-      if (activeSuperCount <= 1 && !getEnvPasscode()) {
-        return res.status(400).json({ error: "نمی‌توانید نقش آخرین مدیر ارشد فعال را کاهش دهید." });
+});
+
+// ==================== ADMIN NEWSLETTER ====================
+
+app.get("/api/admin/newsletter", requireAuth, requireRoles("super_admin", "editor"), async (_req: AuthedRequest, res: Response) => {
+  try {
+    res.json({ subscribers: await listSubscribers() });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.delete("/api/admin/newsletter/:email", requireAuth, requireRoles("super_admin", "editor"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const email = decodeURIComponent(req.params.email).toLowerCase();
+    const removed = await deleteSubscriber(email);
+    if (!removed) return res.status(404).json({ error: "ایمیل مورد نظر در خبرنامه یافت نشد." });
+    await audit(req.admin!, "delete_subscriber", email, `حذف عضو خبرنامه ${email}`);
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+// ==================== ADMIN SETTINGS ====================
+
+app.get("/api/admin/settings", requireAuth, requireRoles("super_admin"), async (_req: AuthedRequest, res: Response) => {
+  try {
+    res.json({ settings: await getSettings() });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.put("/api/admin/settings", requireAuth, requireRoles("super_admin"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const current = await getSettings();
+    const body = req.body ?? {};
+    const next: SiteSettings = {
+      siteTitle: String(body.siteTitle ?? current.siteTitle).trim().slice(0, 80) || current.siteTitle,
+      tagline: String(body.tagline ?? current.tagline).trim().slice(0, 160),
+      announcement: String(body.announcement ?? current.announcement).trim().slice(0, 220),
+      freeShippingThreshold: Math.max(0, Math.round(Number(body.freeShippingThreshold ?? current.freeShippingThreshold))),
+      expressShippingCost: Math.max(0, Math.round(Number(body.expressShippingCost ?? current.expressShippingCost))),
+      courierShippingCost: Math.max(0, Math.round(Number(body.courierShippingCost ?? current.courierShippingCost))),
+      newsletterEnabled: body.newsletterEnabled !== undefined ? Boolean(body.newsletterEnabled) : current.newsletterEnabled,
+      contactEmail: String(body.contactEmail ?? current.contactEmail).trim().slice(0, 120),
+      contactPhone: String(body.contactPhone ?? current.contactPhone).trim().slice(0, 40),
+      footerCopyright: String(body.footerCopyright ?? current.footerCopyright).trim().slice(0, 240),
+    };
+    const saved = await updateSettings(next);
+    await audit(req.admin!, "update_settings", "site", "به‌روزرسانی تنظیمات عمومی سایت");
+    return res.json({ settings: saved });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+// ==================== ADMIN USERS / RBAC ====================
+
+app.get("/api/admin/users", requireAuth, requireRoles("super_admin"), async (_req: AuthedRequest, res: Response) => {
+  try {
+    const all = await listUsersRaw();
+    res.json({ users: all.map(mapUserPublic) });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.post("/api/admin/users", requireAuth, requireRoles("super_admin"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const name = String(req.body?.name ?? "").trim();
+    const email = String(req.body?.email ?? "").trim().toLowerCase();
+    const role = String(req.body?.role ?? "editor").trim() as AdminRole;
+    const password = String(req.body?.password ?? "");
+
+    if (name.length < 2) return res.status(400).json({ error: "نام کاربر حداقل باید ۲ کاراکتر باشد." });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: "ایمیل معتبر نیست." });
+    if (!VALID_ROLES.has(role)) return res.status(400).json({ error: "نقش کاربری معتبر نیست." });
+    if (password.length < 8) return res.status(400).json({ error: "رمز عبور حداقل باید ۸ کاراکتر باشد." });
+    if (await getUserByEmailRaw(email)) return res.status(409).json({ error: "کاربری با این ایمیل قبلاً ثبت شده است." });
+
+    const { salt, hash } = hashPassword(password);
+    const created = await createUserRaw({
+      name: name.slice(0, 80),
+      email: email.slice(0, 120),
+      role,
+      active: true,
+      passwordSalt: salt,
+      passwordHash: hash,
+    });
+    await audit(req.admin!, "create_user", created.email, `تعریف کاربر جدید با نقش ${created.role}`);
+    return res.status(201).json({ user: mapUserPublic(created) });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.patch("/api/admin/users/:id", requireAuth, requireRoles("super_admin"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: "شناسه کاربر نامعتبر است." });
+    const user = await getUserByIdRaw(id);
+    if (!user) return res.status(404).json({ error: "کاربر مورد نظر یافت نشد." });
+
+    const patch: Partial<{
+      name: string;
+      role: AdminRole;
+      active: boolean;
+      passwordSalt: string;
+      passwordHash: string;
+    }> = {};
+
+    if (req.body?.role !== undefined) {
+      const nextRole = String(req.body.role) as AdminRole;
+      if (!VALID_ROLES.has(nextRole)) return res.status(400).json({ error: "نقش نامعتبر است." });
+      if (String(user.id) === req.admin!.sub && nextRole !== "super_admin") {
+        return res.status(400).json({ error: "نمی‌توانید سطح دسترسی مدیر ارشد خودتان را کاهش دهید." });
       }
+      patch.role = nextRole;
     }
-    user.role = nextRole;
-  }
-  if (typeof req.body?.active === "boolean") {
-    if (!req.body.active && user.id === req.admin!.sub) {
-      return res.status(400).json({ error: "نمی‌توانید حساب خودتان را غیرفعال کنید." });
+    if (req.body?.active !== undefined) {
+      const nextActive = Boolean(req.body.active);
+      if (String(user.id) === req.admin!.sub && !nextActive) {
+        return res.status(400).json({ error: "نمی‌توانید حساب کاربری فعلی خودتان را غیرفعال کنید." });
+      }
+      patch.active = nextActive;
     }
-    user.active = req.body.active;
-  }
-  if (typeof req.body?.password === "string" && req.body.password.length >= 8) {
-    const { salt, hash } = hashPassword(req.body.password);
-    user.passwordSalt = salt;
-    user.passwordHash = hash;
-  }
+    if (req.body?.name !== undefined) {
+      const nextName = String(req.body.name).trim();
+      if (nextName.length >= 2) patch.name = nextName.slice(0, 80);
+    }
+    if (typeof req.body?.password === "string" && req.body.password.length >= 8) {
+      const { salt, hash } = hashPassword(req.body.password);
+      patch.passwordSalt = salt;
+      patch.passwordHash = hash;
+    }
 
-  recordAudit(req.admin!, "update_user", user.email, `ویرایش دسترسی/وضعیت (${user.role} · ${user.active ? "فعال" : "غیرفعال"})`);
-  saveDatabase(db);
-  return res.json({ user: stripPassword(user) });
+    const updated = await updateUserRaw(id, patch);
+    await audit(req.admin!, "update_user", updated!.email, `ویرایش دسترسی/وضعیت (${updated!.role} · ${updated!.active ? "فعال" : "غیرفعال"})`);
+    return res.json({ user: mapUserPublic(updated!) });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
 });
 
-app.delete("/api/admin/users/:id", requireAuth, requireRoles("super_admin"), (req: AuthedRequest, res: Response) => {
-  const idx = db.users.findIndex((u) => u.id === req.params.id);
-  if (idx === -1) return res.status(404).json({ error: "کاربر مورد نظر یافت نشد." });
-  const target = db.users[idx];
-  if (target.id === req.admin!.sub) {
-    return res.status(400).json({ error: "نمی‌توانید حساب کاربری فعلی خودتان را حذف کنید." });
+app.delete("/api/admin/users/:id", requireAuth, requireRoles("super_admin"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: "شناسه کاربر نامعتبر است." });
+    const target = await getUserByIdRaw(id);
+    if (!target) return res.status(404).json({ error: "کاربر مورد نظر یافت نشد." });
+    if (String(target.id) === req.admin!.sub) {
+      return res.status(400).json({ error: "نمی‌توانید حساب کاربری فعلی خودتان را حذف کنید." });
+    }
+    const allUsers = await listUsersRaw();
+    if (
+      target.role === "super_admin" &&
+      allUsers.filter((u) => u.role === "super_admin" && u.active).length <= 1 &&
+      !getEnvPasscode()
+    ) {
+      return res.status(400).json({ error: "حذف آخرین مدیر ارشد مجاز نیست." });
+    }
+    await deleteUserRaw(id);
+    await audit(req.admin!, "delete_user", target.email, `حذف حساب کاربری ${target.email}`);
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
   }
-  if (target.role === "super_admin" && db.users.filter((u) => u.role === "super_admin" && u.active).length <= 1 && !getEnvPasscode()) {
-    return res.status(400).json({ error: "حذف آخرین مدیر ارشد مجاز نیست." });
-  }
-  db.users.splice(idx, 1);
-  recordAudit(req.admin!, "delete_user", target.email, `حذف حساب کاربری ${target.email}`);
-  saveDatabase(db);
-  return res.json({ ok: true });
 });
 
 // ---- Audit Log ----
-app.get("/api/admin/audit", requireAuth, requireRoles("super_admin"), (_req: AuthedRequest, res: Response) => {
-  res.json({ entries: db.audit });
+app.get("/api/admin/audit", requireAuth, requireRoles("super_admin"), async (_req: AuthedRequest, res: Response) => {
+  try {
+    res.json({ entries: await listAuditEntries(250) });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
 });
 
 // ==================== SERVER START ====================

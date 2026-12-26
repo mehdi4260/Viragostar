@@ -22,6 +22,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { signInWithGoogle, logOut } from "../lib/firebase";
 import type {
   AdminRole,
   AdminUserPublic,
@@ -367,6 +368,42 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
     }
   };
 
+  const handleGoogleLogin = async () => {
+    setAuthError("");
+    setAuthLoading(true);
+    try {
+      const credential = await signInWithGoogle();
+      const idToken = await credential.user.getIdToken();
+      const res = await fetch("/api/admin/auth/firebase", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        await logOut().catch(() => undefined);
+        setAuthError(data?.error || "ورود با حساب گوگل ناموفق بود.");
+        return;
+      }
+      setToken(data.token);
+      setCurrentUser(data.user);
+      setAuthStatus((prev) =>
+        prev ? { ...prev, hasAdminUsers: true, setupRequired: false } : prev
+      );
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? "";
+      if (code === "auth/popup-closed-by-user") {
+        setAuthError("پنجره ورود گوگل بسته شد.");
+      } else {
+        setAuthError("ورود با حساب گوگل انجام نشد. لطفاً دوباره تلاش کنید.");
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
   const handleLogout = async () => {
     try {
       if (token) {
@@ -375,6 +412,7 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
     } catch {
       // Ignore logout error
     }
+    await logOut().catch(() => undefined);
     setToken(null);
     setCurrentUser(null);
     setActiveTab("dashboard");
@@ -874,6 +912,21 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
               >
                 {authLoading ? "در حال ایجاد حساب..." : "ایجاد حساب مدیر ارشد و ورود"}
               </button>
+
+              <div className="flex items-center gap-3 pt-1">
+                <span className="h-px flex-1 bg-neutral-800" />
+                <span className="text-[11px] text-neutral-500">یا</span>
+                <span className="h-px flex-1 bg-neutral-800" />
+              </div>
+
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={() => void handleGoogleLogin()}
+                className="w-full py-2.5 rounded-lg border border-neutral-700 hover:border-[#2DBDB6] bg-[#0B0E11] text-white text-xs font-bold cursor-pointer disabled:opacity-60 transition-colors"
+              >
+                راه‌اندازی و ورود با حساب گوگل
+              </button>
             </form>
           ) : (
             <form onSubmit={handleLogin} className="space-y-4">
@@ -923,6 +976,21 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
                 className="w-full py-3 rounded-lg bg-[#2DBDB6] hover:bg-[#3BD1C9] text-[#090C0E] text-sm font-bold cursor-pointer disabled:opacity-60"
               >
                 {authLoading ? "در حال بررسی..." : "ورود به پنل مدیریت"}
+              </button>
+
+              <div className="flex items-center gap-3 pt-1">
+                <span className="h-px flex-1 bg-neutral-800" />
+                <span className="text-[11px] text-neutral-500">یا</span>
+                <span className="h-px flex-1 bg-neutral-800" />
+              </div>
+
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={() => void handleGoogleLogin()}
+                className="w-full py-2.5 rounded-lg border border-neutral-700 hover:border-[#2DBDB6] bg-[#0B0E11] text-white text-xs font-bold cursor-pointer disabled:opacity-60 transition-colors"
+              >
+                ورود با حساب گوگل
               </button>
             </form>
           )}
