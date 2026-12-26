@@ -1,4 +1,5 @@
-import express, { Request, Response, NextFunction } from "express";
+import express from "express";
+import type { Request, Response, NextFunction } from "express";
 import dotenv from "dotenv";
 import path from "path";
 import fs from "fs";
@@ -30,10 +31,18 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { "User-Agent": "aistudio-build" } },
-});
+let cachedAi: GoogleGenAI | null = null;
+function getAiClient(): GoogleGenAI | null {
+  const apiKey = (process.env.GEMINI_API_KEY ?? "").trim();
+  if (!apiKey) return null;
+  if (!cachedAi) {
+    cachedAi = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    });
+  }
+  return cachedAi;
+}
 
 // Runtime session secret (in-memory fallback so no hardcoded secret ever exists)
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
@@ -431,6 +440,7 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
 }
 
 const app = express();
+app.set("trust proxy", 1);
 app.use(express.json({ limit: "2mb" }));
 
 // ==================== PUBLIC API ====================
@@ -633,7 +643,8 @@ app.post("/api/orders/:orderId/confirm", (req: Request, res: Response) => {
 app.post("/api/ai/summarize", async (req: Request, res: Response) => {
   try {
     const { title = "", body = "" } = req.body ?? {};
-    if (!process.env.GEMINI_API_KEY) {
+    const ai = getAiClient();
+    if (!ai) {
       return res.status(503).json({
         error: "کلید Gemini در محیط سرور پیکربندی نشده است.",
       });
