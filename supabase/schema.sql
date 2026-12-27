@@ -100,6 +100,20 @@ CREATE TABLE IF NOT EXISTS public.site_settings (
   updated_at timestamp NOT NULL DEFAULT now()
 );
 
+-- Ensure columns exist if an older site_settings table was already present
+ALTER TABLE public.site_settings
+  ADD COLUMN IF NOT EXISTS site_title text NOT NULL DEFAULT 'نشریه ویراگستر',
+  ADD COLUMN IF NOT EXISTS tagline text NOT NULL DEFAULT 'نشریه فناوری، مرکز داده، مدیریت و فرهنگ',
+  ADD COLUMN IF NOT EXISTS announcement text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS free_shipping_threshold integer NOT NULL DEFAULT 1500000,
+  ADD COLUMN IF NOT EXISTS express_shipping_cost integer NOT NULL DEFAULT 65000,
+  ADD COLUMN IF NOT EXISTS courier_shipping_cost integer NOT NULL DEFAULT 95000,
+  ADD COLUMN IF NOT EXISTS newsletter_enabled boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS contact_email text NOT NULL DEFAULT 'info@viragostar.ir',
+  ADD COLUMN IF NOT EXISTS contact_phone text NOT NULL DEFAULT '۰۲۱-۸۸۵۰۴۱۲۰',
+  ADD COLUMN IF NOT EXISTS footer_copyright text NOT NULL DEFAULT '© ۱۴۰۵ نشریه ویراگستر. تمامی حقوق مادی و معنوی برای تحریریه و انتشارات ویراگستر محفوظ است.',
+  ADD COLUMN IF NOT EXISTS updated_at timestamp NOT NULL DEFAULT now();
+
 CREATE TABLE IF NOT EXISTS public.audit_logs (
   id text PRIMARY KEY,
   actor_name text NOT NULL,
@@ -161,3 +175,6 @@ VALUES
   ('VIRA10', 0.1, true, 'تخفیف ۱۰ درصدی خوانندگان ویراگستر', 0),
   ('KETAB15', 0.15, true, 'تخفیف ۱۵ درصدی خرید کتاب', 0)
 ON CONFLICT (code) DO NOTHING;
+
+-- Refresh PostgREST schema cache immediately
+NOTIFY pgrst, 'reload schema';

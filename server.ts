@@ -46,7 +46,7 @@ import {
   updateSettings,
   updateUserRaw,
   upsertFirebaseUser,
-} from "./src/db/repository.ts";
+} from "./src/db/store.ts";
 import type {
   AdminRole,
   Article,
