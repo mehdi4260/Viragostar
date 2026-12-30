@@ -2,9 +2,11 @@ import crypto from "crypto";
 import { desc, eq, and, sql } from "drizzle-orm";
 import { db } from "./index.ts";
 import {
+  adBanners,
   articles,
   auditLogs,
   comments,
+  contactMessages,
   discountCodes,
   newsletterSubscribers,
   orders,
@@ -14,7 +16,9 @@ import {
 } from "./schema.ts";
 import { INITIAL_ARTICLES } from "../data/articles.ts";
 import { PRODUCTS as INITIAL_PRODUCTS } from "../data/products.ts";
+import { DEFAULT_AD_BANNERS } from "../data/defaultBanners.ts";
 import type {
+  AdBanner,
   AdminRole,
   AdminUserPublic,
   Article,
@@ -22,6 +26,8 @@ import type {
   AuditEntry,
   CategoryId,
   CommentStatus,
+  ContactMessage,
+  ContactMessageStatus,
   DiscountCode,
   NewsletterSubscriber,
   OrderRecord,
@@ -145,6 +151,26 @@ export async function ensureSeeded(): Promise<void> {
                 usedCount: 0,
               },
             ])
+            .onConflictDoNothing();
+        }
+
+        const existingBanner = await db.select({ id: adBanners.id }).from(adBanners).limit(1);
+        if (existingBanner.length === 0) {
+          await db
+            .insert(adBanners)
+            .values(
+              DEFAULT_AD_BANNERS.map((b) => ({
+                id: b.id,
+                slot: b.slot,
+                label: b.label,
+                title: b.title,
+                subtitle: b.subtitle,
+                ctaLabel: b.ctaLabel,
+                linkUrl: b.linkUrl,
+                image: b.image ?? null,
+                active: b.active,
+              }))
+            )
             .onConflictDoNothing();
         }
       } catch (err) {
@@ -986,5 +1012,158 @@ export async function deleteCommentRecord(id: string): Promise<ArticleComment | 
     return rows.length ? mapComment(rows[0], true) : null;
   } catch (err) {
     wrapDbError("deleteComment", err);
+  }
+}
+
+// ==================== AD BANNERS ====================
+
+function mapBanner(row: typeof adBanners.$inferSelect): AdBanner {
+  return {
+    id: row.id,
+    slot: row.slot === "mid-feed" ? "mid-feed" : "top-editorial",
+    label: row.label,
+    title: row.title,
+    subtitle: row.subtitle,
+    ctaLabel: row.ctaLabel,
+    linkUrl: row.linkUrl,
+    image: row.image ?? undefined,
+    active: row.active,
+    updatedAt: row.updatedAt ? row.updatedAt.toISOString() : undefined,
+  };
+}
+
+export async function listAdBanners(): Promise<AdBanner[]> {
+  try {
+    await ensureSeeded();
+    const rows = await db.select().from(adBanners);
+    if (rows.length === 0) return DEFAULT_AD_BANNERS;
+    const mapped = rows.map(mapBanner);
+    return DEFAULT_AD_BANNERS.map(
+      (def) => mapped.find((m) => m.slot === def.slot) ?? def
+    );
+  } catch (err) {
+    console.warn("listAdBanners fallback to defaults:", err);
+    return DEFAULT_AD_BANNERS;
+  }
+}
+
+export async function upsertAdBanner(banner: AdBanner): Promise<AdBanner> {
+  try {
+    await ensureSeeded();
+    const rows = await db
+      .insert(adBanners)
+      .values({
+        id: banner.id || `banner-${banner.slot}`,
+        slot: banner.slot,
+        label: banner.label,
+        title: banner.title,
+        subtitle: banner.subtitle,
+        ctaLabel: banner.ctaLabel,
+        linkUrl: banner.linkUrl,
+        image: banner.image ?? null,
+        active: banner.active,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: adBanners.slot,
+        set: {
+          label: banner.label,
+          title: banner.title,
+          subtitle: banner.subtitle,
+          ctaLabel: banner.ctaLabel,
+          linkUrl: banner.linkUrl,
+          image: banner.image ?? null,
+          active: banner.active,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    return mapBanner(rows[0]);
+  } catch (err) {
+    wrapDbError("upsertAdBanner", err);
+  }
+}
+
+// ==================== CONTACT MESSAGES ====================
+
+function mapContactMessage(row: typeof contactMessages.$inferSelect): ContactMessage {
+  const status: ContactMessageStatus =
+    row.status === "read" || row.status === "replied" ? row.status : "unread";
+  return {
+    id: row.id,
+    fullName: row.fullName,
+    email: row.email,
+    phone: row.phone || undefined,
+    subject: row.subject,
+    message: row.message,
+    status,
+    createdAt: row.createdAt ? row.createdAt.toISOString() : new Date().toISOString(),
+  };
+}
+
+export async function listContactMessages(): Promise<ContactMessage[]> {
+  try {
+    await ensureSeeded();
+    const rows = await db.select().from(contactMessages).orderBy(desc(contactMessages.createdAt));
+    return rows.map(mapContactMessage);
+  } catch (err) {
+    wrapDbError("listContactMessages", err);
+  }
+}
+
+export async function createContactMessageRecord(input: {
+  fullName: string;
+  email: string;
+  phone: string;
+  subject: string;
+  message: string;
+}): Promise<ContactMessage> {
+  try {
+    await ensureSeeded();
+    const rows = await db
+      .insert(contactMessages)
+      .values({
+        id: `msg-${crypto.randomBytes(5).toString("hex")}`,
+        fullName: input.fullName,
+        email: input.email,
+        phone: input.phone,
+        subject: input.subject,
+        message: input.message,
+        status: "unread",
+      })
+      .returning();
+    return mapContactMessage(rows[0]);
+  } catch (err) {
+    wrapDbError("createContactMessage", err);
+  }
+}
+
+export async function updateContactMessageStatus(
+  id: string,
+  status: ContactMessageStatus
+): Promise<ContactMessage | null> {
+  try {
+    await ensureSeeded();
+    const rows = await db
+      .update(contactMessages)
+      .set({ status })
+      .where(eq(contactMessages.id, id))
+      .returning();
+    return rows.length ? mapContactMessage(rows[0]) : null;
+  } catch (err) {
+    wrapDbError("updateContactMessageStatus", err);
+  }
+}
+
+export async function deleteContactMessageRecord(id: string): Promise<ContactMessage | null> {
+  try {
+    await ensureSeeded();
+    const rows = await db
+      .delete(contactMessages)
+      .where(eq(contactMessages.id, id))
+      .returning();
+    return rows.length ? mapContactMessage(rows[0]) : null;
+  } catch (err) {
+    wrapDbError("deleteContactMessage", err);
   }
 }

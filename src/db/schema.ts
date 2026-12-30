@@ -149,3 +149,27 @@ export const comments = pgTable("comments", {
   status: text("status").notNull().default("pending"), // pending | approved | rejected
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
+
+export const adBanners = pgTable("ad_banners", {
+  id: text("id").primaryKey(),
+  slot: text("slot").notNull().unique(), // top-editorial | mid-feed
+  label: text("label").notNull().default(""),
+  title: text("title").notNull().default(""),
+  subtitle: text("subtitle").notNull().default(""),
+  ctaLabel: text("cta_label").notNull().default("مشاهده"),
+  linkUrl: text("link_url").notNull().default("/contact"),
+  image: text("image"),
+  active: boolean("active").notNull().default(true),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const contactMessages = pgTable("contact_messages", {
+  id: text("id").primaryKey(),
+  fullName: text("full_name").notNull(),
+  email: text("email").notNull(),
+  phone: text("phone").notNull().default(""),
+  subject: text("subject").notNull(),
+  message: text("message").notNull(),
+  status: text("status").notNull().default("unread"), // unread | read | replied
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});

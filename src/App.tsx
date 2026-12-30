@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { INITIAL_ARTICLES } from "./data/articles";
 import { PRODUCTS as INITIAL_PRODUCTS } from "./data/products";
-import type { Article, CartItem, CategoryId, OrderRecord, Product, RouteView, SiteSettings } from "./types";
+import { DEFAULT_AD_BANNERS } from "./data/defaultBanners";
+import type { AdBanner, Article, CartItem, CategoryId, OrderRecord, Product, RouteView, SiteSettings } from "./types";
 import { ALL_CATEGORIES, CATEGORY_LABELS } from "./utils/format";
 import { applySeo } from "./utils/seo";
 import { Header } from "./components/Header";
@@ -9,9 +10,10 @@ import { Footer } from "./components/Footer";
 import { HomeView } from "./components/HomeView";
 import { CategoryView } from "./components/CategoryView";
 import { ArticleReaderView } from "./components/ArticleReaderView";
-import { StoreView } from "./components/StoreView";
+import { StoreView, type StoreFilterId } from "./components/StoreView";
 import { BookmarksView } from "./components/BookmarksView";
 import { OrderTrackingView } from "./components/OrderTrackingView";
+import { ContactView } from "./components/ContactView";
 import { CartDrawer } from "./components/CartDrawer";
 import { CheckoutModal } from "./components/CheckoutModal";
 import { AdminPanelView } from "./components/AdminPanelView";
@@ -52,6 +54,9 @@ function parseLocationPath(pathname: string): ParsedLocation {
   if (clean === "/track") {
     return { route: "track", category: "all", articleId: null };
   }
+  if (clean === "/contact") {
+    return { route: "contact", category: "all", articleId: null };
+  }
   if (clean.startsWith("/category/")) {
     const raw = decodeURIComponent(clean.slice("/category/".length));
     if (raw === "all" || ALL_CATEGORIES.includes(raw as CategoryId)) {
@@ -78,6 +83,8 @@ function buildLocationPath(route: RouteView, category: "all" | CategoryId, artic
       return "/saved";
     case "track":
       return "/track";
+    case "contact":
+      return "/contact";
     case "category":
       return `/category/${encodeURIComponent(category)}`;
     case "article":
@@ -110,7 +117,9 @@ export default function App() {
   // Live backend-hydrated data (with initial bundled fallback for fast paint)
   const [articles, setArticles] = useState<Article[]>(INITIAL_ARTICLES);
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [banners, setBanners] = useState<AdBanner[]>(DEFAULT_AD_BANNERS);
   const [settings, setSettings] = useState<SiteSettings | undefined>(undefined);
+  const [storeFilter, setStoreFilter] = useState<StoreFilterId>("all");
 
   const [cart, setCart] = useState<CartItem[]>(() =>
     readJsonStorage<CartItem[]>(STORAGE_KEYS.cart, [])
@@ -161,6 +170,7 @@ export default function App() {
       const data = await res.json();
       if (Array.isArray(data.articles)) setArticles(data.articles);
       if (Array.isArray(data.products)) setProducts(data.products);
+      if (Array.isArray(data.banners) && data.banners.length > 0) setBanners(data.banners);
       if (data.settings) setSettings(data.settings);
     } catch {
       // Keep bundled fallback data if server unreachable
@@ -285,6 +295,21 @@ export default function App() {
       return;
     }
 
+    if (route === "contact") {
+      applySeo({
+        title: `تماس با ما | ${siteName}`,
+        description: `ارتباط با تحریریه، واحد تبلیغات و فروشگاه کتاب ${siteName}.`,
+        path: "/contact",
+        jsonLd: {
+          "@context": "https://schema.org",
+          "@type": "ContactPage",
+          name: `تماس با ${siteName}`,
+          url: `${origin}/contact`,
+        },
+      });
+      return;
+    }
+
     if (route === "admin") {
       applySeo({
         title: `پنل مدیریت | ${siteName}`,
@@ -339,6 +364,28 @@ export default function App() {
     setActiveArticleId(article.id);
     setRoute("article");
     pushPath("article", selectedCategory, article.id);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleOpenStoreFilter = (filter: StoreFilterId) => {
+    setStoreFilter(filter);
+    setSelectedProduct(null);
+    setRoute("store");
+    pushPath("store", selectedCategory, null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleNavigatePath = (rawPath: string) => {
+    const clean = rawPath.split("?")[0];
+    const parsed = parseLocationPath(clean);
+    if (parsed.route === "store") {
+      setStoreFilter("all");
+      setSelectedProduct(null);
+    }
+    setSelectedCategory(parsed.category);
+    setActiveArticleId(parsed.articleId);
+    setRoute(parsed.route);
+    pushPath(parsed.route, parsed.category, parsed.articleId);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -426,6 +473,7 @@ export default function App() {
           <HomeView
             articles={articles}
             products={products}
+            banners={banners}
             darkMode={darkMode}
             onToggleDarkMode={() => setDarkMode((v) => !v)}
             searchQuery={searchQuery}
@@ -433,6 +481,8 @@ export default function App() {
             onOpenArticle={handleOpenArticle}
             onOpenCategory={handleOpenCategory}
             onNavigate={navigate}
+            onNavigatePath={handleNavigatePath}
+            onOpenStoreFilter={handleOpenStoreFilter}
             onSelectProduct={(product) => {
               setSelectedProduct(product);
               setRoute("store");
@@ -465,6 +515,7 @@ export default function App() {
         {route === "store" && (
           <StoreView
             products={products}
+            initialFilter={storeFilter}
             selectedProduct={selectedProduct}
             onSelectProduct={setSelectedProduct}
             onAddToCart={handleAddToCart}
@@ -484,6 +535,10 @@ export default function App() {
 
         {route === "track" && (
           <OrderTrackingView recentOrders={orders} />
+        )}
+
+        {route === "contact" && (
+          <ContactView settings={settings} />
         )}
       </main>
 

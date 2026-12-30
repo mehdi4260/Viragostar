@@ -2,7 +2,9 @@ import crypto from "crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { INITIAL_ARTICLES } from "../data/articles.ts";
 import { PRODUCTS as INITIAL_PRODUCTS } from "../data/products.ts";
+import { DEFAULT_AD_BANNERS } from "../data/defaultBanners.ts";
 import type {
+  AdBanner,
   AdminRole,
   Article,
   ArticleBlock,
@@ -10,6 +12,8 @@ import type {
   AuditEntry,
   CategoryId,
   CommentStatus,
+  ContactMessage,
+  ContactMessageStatus,
   DiscountCode,
   NewsletterSubscriber,
   OrderRecord,
@@ -1118,6 +1122,163 @@ export async function deleteCommentRecord(id: string): Promise<ArticleComment | 
     return data ? mapCommentRow(data, true) : null;
   } catch (err) {
     wrapError("deleteComment", err);
+  }
+}
+
+// ==================== AD BANNERS ====================
+
+function mapBannerRow(row: Record<string, unknown>): AdBanner {
+  return {
+    id: String(row.id ?? `banner-${row.slot}`),
+    slot: row.slot === "mid-feed" ? "mid-feed" : "top-editorial",
+    label: String(row.label ?? ""),
+    title: String(row.title ?? ""),
+    subtitle: String(row.subtitle ?? ""),
+    ctaLabel: String(row.cta_label ?? "مشاهده"),
+    linkUrl: String(row.link_url ?? "/contact"),
+    image: row.image ? String(row.image) : undefined,
+    active: row.active !== false,
+    updatedAt: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+export async function listAdBanners(): Promise<AdBanner[]> {
+  try {
+    const { data, error } = await getClient().from("ad_banners").select("*");
+    if (error) throw error;
+    const mapped = (data ?? []).map(mapBannerRow);
+    if (mapped.length === 0) return DEFAULT_AD_BANNERS;
+    return DEFAULT_AD_BANNERS.map(
+      (def) => mapped.find((m) => m.slot === def.slot) ?? def
+    );
+  } catch (err) {
+    console.warn("Supabase ad_banners fallback to defaults:", err);
+    return DEFAULT_AD_BANNERS;
+  }
+}
+
+export async function upsertAdBanner(banner: AdBanner): Promise<AdBanner> {
+  try {
+    await ensureSeeded();
+    const { data, error } = await getClient()
+      .from("ad_banners")
+      .upsert(
+        {
+          id: banner.id || `banner-${banner.slot}`,
+          slot: banner.slot,
+          label: banner.label,
+          title: banner.title,
+          subtitle: banner.subtitle,
+          cta_label: banner.ctaLabel,
+          link_url: banner.linkUrl,
+          image: banner.image ?? null,
+          active: banner.active,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "slot" }
+      )
+      .select()
+      .single();
+    if (error) throw error;
+    return mapBannerRow(data);
+  } catch (err) {
+    wrapError("upsertAdBanner", err);
+  }
+}
+
+// ==================== CONTACT MESSAGES ====================
+
+function mapContactRow(row: Record<string, unknown>): ContactMessage {
+  const statusRaw = String(row.status ?? "unread");
+  const status: ContactMessageStatus =
+    statusRaw === "read" || statusRaw === "replied" ? statusRaw : "unread";
+  return {
+    id: String(row.id),
+    fullName: String(row.full_name ?? ""),
+    email: String(row.email ?? ""),
+    phone: row.phone ? String(row.phone) : undefined,
+    subject: String(row.subject ?? ""),
+    message: String(row.message ?? ""),
+    status,
+    createdAt: row.created_at ? String(row.created_at) : new Date().toISOString(),
+  };
+}
+
+export async function listContactMessages(): Promise<ContactMessage[]> {
+  try {
+    await ensureSeeded();
+    const { data, error } = await getClient()
+      .from("contact_messages")
+      .select("*")
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+    return (data ?? []).map(mapContactRow);
+  } catch (err) {
+    wrapError("listContactMessages", err);
+  }
+}
+
+export async function createContactMessageRecord(input: {
+  fullName: string;
+  email: string;
+  phone: string;
+  subject: string;
+  message: string;
+}): Promise<ContactMessage> {
+  try {
+    await ensureSeeded();
+    const { data, error } = await getClient()
+      .from("contact_messages")
+      .insert({
+        id: `msg-${crypto.randomBytes(5).toString("hex")}`,
+        full_name: input.fullName,
+        email: input.email,
+        phone: input.phone,
+        subject: input.subject,
+        message: input.message,
+        status: "unread",
+      })
+      .select()
+      .single();
+    if (error) throw error;
+    return mapContactRow(data);
+  } catch (err) {
+    wrapError("createContactMessage", err);
+  }
+}
+
+export async function updateContactMessageStatus(
+  id: string,
+  status: ContactMessageStatus
+): Promise<ContactMessage | null> {
+  try {
+    await ensureSeeded();
+    const { data, error } = await getClient()
+      .from("contact_messages")
+      .update({ status })
+      .eq("id", id)
+      .select()
+      .maybeSingle();
+    if (error) throw error;
+    return data ? mapContactRow(data) : null;
+  } catch (err) {
+    wrapError("updateContactMessageStatus", err);
+  }
+}
+
+export async function deleteContactMessageRecord(id: string): Promise<ContactMessage | null> {
+  try {
+    await ensureSeeded();
+    const { data, error } = await getClient()
+      .from("contact_messages")
+      .delete()
+      .eq("id", id)
+      .select()
+      .maybeSingle();
+    if (error) throw error;
+    return data ? mapContactRow(data) : null;
+  } catch (err) {
+    wrapError("deleteContactMessage", err);
   }
 }
 

@@ -19,11 +19,14 @@ export type RouteView =
   | "article"
   | "saved"
   | "track"
+  | "contact"
   | "admin";
 
 export type AdminRole = "super_admin" | "editor" | "store_manager";
 
 export type CommentStatus = "pending" | "approved" | "rejected";
+
+export type ContactMessageStatus = "unread" | "read" | "replied";
 
 export type OrderStatus =
   | "awaiting_payment"
@@ -169,5 +172,29 @@ export interface AuditEntry {
   action: string;
   target: string;
   details: string;
+  createdAt: string;
+}
+
+export interface AdBanner {
+  id: string;
+  slot: "top-editorial" | "mid-feed";
+  label: string;
+  title: string;
+  subtitle: string;
+  ctaLabel: string;
+  linkUrl: string;
+  image?: string;
+  active: boolean;
+  updatedAt?: string;
+}
+
+export interface ContactMessage {
+  id: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  subject: string;
+  message: string;
+  status: ContactMessageStatus;
   createdAt: string;
 }

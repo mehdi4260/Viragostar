@@ -1,4 +1,4 @@
-import type { CategoryId } from "../types";
+import type { CategoryId, Product } from "../types";
 
 const PERSIAN_DIGITS = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"];
 
@@ -19,6 +19,26 @@ export function isSafeHttpUrl(raw?: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function isQuarterlyMagazine(product: Product): boolean {
+  const label = (product.categoryLabel || "").toLowerCase();
+  const title = (product.title || "").toLowerCase();
+  return (
+    product.id.startsWith("mag-") ||
+    label.includes("فصلنامه") ||
+    label.includes("نشریه چاپی") ||
+    title.includes("فصلنامه")
+  );
+}
+
+export function isBookProduct(product: Product): boolean {
+  if (isQuarterlyMagazine(product)) return false;
+  return (
+    product.category === "tech-books" ||
+    product.category === "business-books" ||
+    product.category === "growth-books"
+  );
 }
 
 export const CATEGORY_LABELS: Record<CategoryId, string> = {

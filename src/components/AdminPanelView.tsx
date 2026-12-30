@@ -9,11 +9,13 @@ import {
   Copy,
   FileDown,
   FileText,
+  Inbox,
   LayoutDashboard,
   Loader2,
   Lock,
   LogOut,
   Mail,
+  Megaphone,
   MessageSquare,
   Pencil,
   Plus,
@@ -29,7 +31,9 @@ import {
   XCircle,
 } from "lucide-react";
 import { signInWithGoogle, logOut } from "../lib/firebase";
+import { DEFAULT_AD_BANNERS } from "../data/defaultBanners";
 import type {
+  AdBanner,
   AdminRole,
   AdminUserPublic,
   Article,
@@ -38,6 +42,8 @@ import type {
   AuditEntry,
   CategoryId,
   CommentStatus,
+  ContactMessage,
+  ContactMessageStatus,
   DiscountCode,
   NewsletterSubscriber,
   OrderRecord,
@@ -57,6 +63,8 @@ type AdminTab =
   | "dashboard"
   | "articles"
   | "comments"
+  | "banners"
+  | "messages"
   | "products"
   | "orders"
   | "discounts"
@@ -85,6 +93,7 @@ interface OverviewPayload {
     activeDiscounts: number;
     adminUsersCount: number;
     pendingComments?: number;
+    unreadMessages?: number;
   };
   categoryBreakdown: Record<string, number>;
   recentOrders: OrderRecord[];
@@ -145,7 +154,13 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
   const [comments, setComments] = useState<ArticleComment[]>([]);
   const [commentStatusFilter, setCommentStatusFilter] = useState<"all" | CommentStatus>("all");
-  const [uploadingField, setUploadingField] = useState<"article-image" | "article-pdf" | "product-image" | null>(null);
+  const [banners, setBanners] = useState<AdBanner[]>(DEFAULT_AD_BANNERS);
+  const [savingBannerSlot, setSavingBannerSlot] = useState<AdBanner["slot"] | null>(null);
+  const [messages, setMessages] = useState<ContactMessage[]>([]);
+  const [messageStatusFilter, setMessageStatusFilter] = useState<"all" | ContactMessageStatus>("all");
+  const [uploadingField, setUploadingField] = useState<
+    "article-image" | "article-pdf" | "product-image" | "banner-top-editorial" | "banner-mid-feed" | null
+  >(null);
 
   // Filters
   const [articleSearch, setArticleSearch] = useState("");
@@ -295,6 +310,14 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
         } else if (tab === "comments" && (role === "super_admin" || role === "editor")) {
           const data = await apiFetch("/api/admin/comments");
           setComments(data.comments || []);
+        } else if (tab === "banners" && (role === "super_admin" || role === "editor")) {
+          const data = await apiFetch("/api/admin/banners");
+          if (Array.isArray(data.banners) && data.banners.length > 0) {
+            setBanners(data.banners);
+          }
+        } else if (tab === "messages" && (role === "super_admin" || role === "editor")) {
+          const data = await apiFetch("/api/admin/messages");
+          setMessages(data.messages || []);
         } else if (tab === "products" && (role === "super_admin" || role === "store_manager")) {
           const data = await apiFetch("/api/admin/products");
           setProducts(data.products || []);
@@ -555,7 +578,11 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
   };
 
   // ---- Media Upload (Supabase Storage) ----
-  const uploadFileToServer = async (file: File, folder: "images" | "pdfs", fieldKey: "article-image" | "article-pdf" | "product-image") => {
+  const uploadFileToServer = async (
+    file: File,
+    folder: "images" | "pdfs",
+    fieldKey: "article-image" | "article-pdf" | "product-image" | "banner-top-editorial" | "banner-mid-feed"
+  ) => {
     setUploadingField(fieldKey);
     setPanelError("");
     try {
@@ -578,6 +605,10 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
         setArtForm((prev) => ({ ...prev, image: data.url }));
       } else if (fieldKey === "article-pdf") {
         setArtForm((prev) => ({ ...prev, pdfUrl: data.url }));
+      } else if (fieldKey === "banner-top-editorial") {
+        setBanners((prev) => prev.map((b) => (b.slot === "top-editorial" ? { ...b, image: data.url } : b)));
+      } else if (fieldKey === "banner-mid-feed") {
+        setBanners((prev) => prev.map((b) => (b.slot === "mid-feed" ? { ...b, image: data.url } : b)));
       } else {
         setPrdForm((prev) => ({ ...prev, image: data.url }));
       }
@@ -621,6 +652,76 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
       await loadTabData("comments", currentUser!.role);
     } catch (err) {
       setPanelError(err instanceof Error ? err.message : "حذف دیدگاه با خطا مواجه شد.");
+    }
+  };
+
+  // ---- Ad Banner handlers ----
+  const handleBannerChange = <K extends keyof AdBanner>(
+    slot: AdBanner["slot"],
+    field: K,
+    value: AdBanner[K]
+  ) => {
+    setBanners((prev) => prev.map((b) => (b.slot === slot ? { ...b, [field]: value } : b)));
+  };
+
+  const handleSaveBanner = async (banner: AdBanner) => {
+    setSavingBannerSlot(banner.slot);
+    setPanelError("");
+    try {
+      const data = await apiFetch(`/api/admin/banners/${encodeURIComponent(banner.slot)}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          label: banner.label,
+          title: banner.title,
+          subtitle: banner.subtitle,
+          ctaLabel: banner.ctaLabel,
+          linkUrl: banner.linkUrl,
+          image: banner.image || "",
+          active: banner.active,
+        }),
+      });
+      if (data.banner) {
+        setBanners((prev) => prev.map((b) => (b.slot === banner.slot ? data.banner : b)));
+      }
+      flashNotice("بنر تبلیغاتی با موفقیت ذخیره شد.");
+      onDataChanged();
+    } catch (err) {
+      setPanelError(err instanceof Error ? err.message : "ذخیره بنر با خطا مواجه شد.");
+    } finally {
+      setSavingBannerSlot(null);
+    }
+  };
+
+  // ---- Contact Messages handlers ----
+  const handleUpdateMessageStatus = async (id: string, status: ContactMessageStatus) => {
+    try {
+      await apiFetch(`/api/admin/messages/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      flashNotice("وضعیت پیام به‌روزرسانی شد.");
+      await loadTabData("messages", currentUser!.role);
+      if (overview) {
+        const ov = await apiFetch("/api/admin/overview").catch(() => null);
+        if (ov) setOverview(ov);
+      }
+    } catch (err) {
+      setPanelError(err instanceof Error ? err.message : "تغییر وضعیت پیام با خطا مواجه شد.");
+    }
+  };
+
+  const handleDeleteMessage = async (id: string) => {
+    try {
+      await apiFetch(`/api/admin/messages/${encodeURIComponent(id)}`, { method: "DELETE" });
+      setConfirmDeleteKey(null);
+      flashNotice("پیام حذف شد.");
+      await loadTabData("messages", currentUser!.role);
+      if (overview) {
+        const ov = await apiFetch("/api/admin/overview").catch(() => null);
+        if (ov) setOverview(ov);
+      }
+    } catch (err) {
+      setPanelError(err instanceof Error ? err.message : "حذف پیام با خطا مواجه شد.");
     }
   };
 
@@ -1100,6 +1201,14 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
       icon: MessageSquare,
       allowed: ["super_admin", "editor"],
       badge: overview?.metrics.pendingComments || 0,
+    },
+    { id: "banners", label: "بنرهای تبلیغاتی", icon: Megaphone, allowed: ["super_admin", "editor"] },
+    {
+      id: "messages",
+      label: "پیام‌های تماس",
+      icon: Inbox,
+      allowed: ["super_admin", "editor"],
+      badge: overview?.metrics.unreadMessages || 0,
     },
     { id: "products", label: "مدیریت فروشگاه", icon: BookOpen, allowed: ["super_admin", "store_manager"] },
     { id: "orders", label: "سفارش‌ها", icon: ShoppingBag, allowed: ["super_admin", "store_manager"] },
@@ -2060,6 +2169,318 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
 
                         <p className="text-sm leading-7 text-neutral-700 dark:text-neutral-200 whitespace-pre-line border-t border-neutral-100 dark:border-neutral-800 pt-2.5">
                           {c.body}
+                        </p>
+                      </div>
+                    );
+                  })
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ==================== AD BANNERS ==================== */}
+        {activeTab === "banners" && (
+          <div className="space-y-6">
+            <div>
+              <h1 className="text-2xl font-extrabold">مدیریت بنرهای تبلیغاتی</h1>
+              <p className="text-xs text-neutral-500 mt-1">
+                ویرایش متن، تصویر، لینک مقصد و وضعیت نمایش دو جایگاه تبلیغاتی صفحه نخست
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+              {banners.map((banner) => {
+                const isTop = banner.slot === "top-editorial";
+                const uploadKey: "banner-top-editorial" | "banner-mid-feed" = isTop
+                  ? "banner-top-editorial"
+                  : "banner-mid-feed";
+                return (
+                  <div
+                    key={banner.slot}
+                    className="bg-white dark:bg-[#12161B] border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-hidden flex flex-col"
+                  >
+                    <div className="px-5 py-3.5 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3 bg-[#F9FAFA] dark:bg-[#14181D]">
+                      <div>
+                        <h2 className="text-sm font-bold">
+                          {isTop ? "جایگاه اول: بنر زیر بخش اصلی (Hero)" : "جایگاه دوم: بنر میانه صفحه نخست"}
+                        </h2>
+                        <p className="text-[11px] text-neutral-500 mt-0.5 font-mono-tabular" dir="ltr">
+                          slot: {banner.slot}
+                        </p>
+                      </div>
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={banner.active}
+                          onChange={(e) => handleBannerChange(banner.slot, "active", e.target.checked)}
+                          className="accent-[#B1005D]"
+                        />
+                        <span>{banner.active ? "فعال" : "غیرفعال"}</span>
+                      </label>
+                    </div>
+
+                    <div className="p-5 space-y-4 text-xs flex-1">
+                      <div className="relative h-36 rounded-lg overflow-hidden bg-[#0E1216] border border-neutral-200 dark:border-neutral-800">
+                        {banner.image ? (
+                          <img
+                            src={banner.image}
+                            alt={banner.title}
+                            className="w-full h-full object-cover opacity-85"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-neutral-500">
+                            بدون تصویر پس‌زمینه
+                          </div>
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-l from-black/80 via-black/45 to-transparent p-4 flex flex-col justify-end text-white">
+                          <span className="text-[10px] font-bold text-[#3BD1C9]">{banner.label || "برچسب تبلیغ"}</span>
+                          <p className="text-sm font-extrabold line-clamp-1 mt-0.5">{banner.title}</p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <label className="block space-y-1">
+                          <span className="font-semibold text-neutral-600 dark:text-neutral-300">برچسب کوچک</span>
+                          <input
+                            type="text"
+                            value={banner.label}
+                            onChange={(e) => handleBannerChange(banner.slot, "label", e.target.value)}
+                            placeholder="پیشنهاد ویژه تبلیغاتی"
+                            className="w-full px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <span className="font-semibold text-neutral-600 dark:text-neutral-300">متن دکمه</span>
+                          <input
+                            type="text"
+                            value={banner.ctaLabel}
+                            onChange={(e) => handleBannerChange(banner.slot, "ctaLabel", e.target.value)}
+                            placeholder="مشاهده جزئیات"
+                            className="w-full px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent"
+                          />
+                        </label>
+                      </div>
+
+                      <label className="block space-y-1">
+                        <span className="font-semibold text-neutral-600 dark:text-neutral-300">عنوان اصلی بنر</span>
+                        <input
+                          type="text"
+                          value={banner.title}
+                          onChange={(e) => handleBannerChange(banner.slot, "title", e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent"
+                        />
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="font-semibold text-neutral-600 dark:text-neutral-300">توضیح کوتاه</span>
+                        <textarea
+                          rows={2}
+                          value={banner.subtitle}
+                          onChange={(e) => handleBannerChange(banner.slot, "subtitle", e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent resize-none"
+                        />
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="font-semibold text-neutral-600 dark:text-neutral-300">لینک مقصد (داخلی یا https)</span>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={banner.linkUrl}
+                          onChange={(e) => handleBannerChange(banner.slot, "linkUrl", e.target.value)}
+                          placeholder="/contact یا https://example.com"
+                          className="w-full px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent font-mono-tabular"
+                        />
+                      </label>
+
+                      <div className="space-y-1.5">
+                        <span className="font-semibold text-neutral-600 dark:text-neutral-300">نشانی تصویر بنر</span>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            dir="ltr"
+                            value={banner.image || ""}
+                            onChange={(e) => handleBannerChange(banner.slot, "image", e.target.value)}
+                            placeholder="https://... یا آپلود مستقیم"
+                            className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent font-mono-tabular"
+                          />
+                          <label className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer shrink-0 font-semibold">
+                            {uploadingField === uploadKey ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5" />
+                            )}
+                            <span>آپلود تصویر</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              className="hidden"
+                              disabled={uploadingField === uploadKey}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) void uploadFileToServer(file, "images", uploadKey);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      <div className="pt-2 flex justify-end">
+                        <button
+                          type="button"
+                          disabled={savingBannerSlot === banner.slot}
+                          onClick={() => handleSaveBanner(banner)}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#B1005D] text-white font-bold hover:bg-[#8E004A] transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {savingBannerSlot === banner.slot ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Check className="w-4 h-4" />
+                          )}
+                          <span>ذخیره تغییرات بنر</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ==================== CONTACT MESSAGES ==================== */}
+        {activeTab === "messages" && (
+          <div className="space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h1 className="text-2xl font-extrabold">پیام‌های تماس با ما</h1>
+                <p className="text-xs text-neutral-500 mt-1">
+                  درخواست‌های تبلیغات، همکاری تحریریه، پشتیبانی فروشگاه و پیام‌های ارسالی کاربران
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-xs">
+                {(
+                  [
+                    { id: "all", label: "همه" },
+                    { id: "unread", label: "خوانده‌نشده" },
+                    { id: "read", label: "خوانده‌شده" },
+                    { id: "replied", label: "پاسخ‌داده‌شده" },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setMessageStatusFilter(f.id)}
+                    className={`px-3 py-1.5 rounded-lg font-semibold border cursor-pointer transition-colors ${
+                      messageStatusFilter === f.id
+                        ? "bg-[#B1005D] border-[#B1005D] text-white"
+                        : "bg-white dark:bg-[#12161B] border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {messages.filter((m) =>
+                messageStatusFilter === "all" ? true : m.status === messageStatusFilter
+              ).length === 0 ? (
+                <div className="bg-white dark:bg-[#12161B] border border-neutral-200 dark:border-neutral-800 rounded-xl p-10 text-center text-xs text-neutral-500">
+                  پیامی با این فیلتر یافت نشد.
+                </div>
+              ) : (
+                messages
+                  .filter((m) =>
+                    messageStatusFilter === "all" ? true : m.status === messageStatusFilter
+                  )
+                  .map((m) => {
+                    const confirmKey = `message-${m.id}`;
+                    const statusClass =
+                      m.status === "replied"
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900"
+                        : m.status === "read"
+                        ? "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:border-sky-900"
+                        : "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900";
+                    const statusLabel =
+                      m.status === "replied"
+                        ? "پاسخ‌داده‌شده"
+                        : m.status === "read"
+                        ? "خوانده‌شده"
+                        : "خوانده‌نشده";
+                    return (
+                      <div
+                        key={m.id}
+                        className="bg-white dark:bg-[#12161B] border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 space-y-3"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                          <div className="space-y-1 text-xs">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold">{m.fullName}</span>
+                              <span className={`px-2 py-0.5 rounded-md border text-[11px] font-semibold ${statusClass}`}>
+                                {statusLabel}
+                              </span>
+                            </div>
+                            <p className="text-neutral-500">
+                              موضوع: <span className="font-semibold text-neutral-700 dark:text-neutral-300">{m.subject}</span>
+                              {" · "}
+                              <span dir="ltr">{m.email}</span>
+                              {m.phone ? (
+                                <>
+                                  {" · "}
+                                  <span dir="ltr" className="font-mono-tabular">{m.phone}</span>
+                                </>
+                              ) : null}
+                              {" · "}
+                              {new Date(m.createdAt).toLocaleString("fa-IR")}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs shrink-0">
+                            {m.status === "unread" && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateMessageStatus(m.id, "read")}
+                                className="px-2.5 py-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
+                              >
+                                خوانده شد
+                              </button>
+                            )}
+                            {m.status !== "replied" && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateMessageStatus(m.id, "replied")}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-emerald-600 text-white font-semibold hover:bg-emerald-700 cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>پاسخ داده شد</span>
+                              </button>
+                            )}
+                            {confirmDeleteKey === confirmKey ? (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteMessage(m.id)}
+                                className="px-2.5 py-1.5 rounded-md bg-red-600 text-white font-bold cursor-pointer"
+                              >
+                                تأیید حذف
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(confirmKey)}
+                                className="p-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                                title="حذف پیام"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <p className="text-sm leading-7 text-neutral-700 dark:text-neutral-200 whitespace-pre-line border-t border-neutral-100 dark:border-neutral-800 pt-2.5">
+                          {m.message}
                         </p>
                       </div>
                     );

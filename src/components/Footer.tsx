@@ -99,6 +99,10 @@ export function Footer({ settings, onNavigate, onOpenCategory }: FooterProps) {
                 نشان‌شده‌ها
               </button>
               <span className="text-neutral-700">·</span>
+              <button type="button" onClick={() => onNavigate("contact")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
+                تماس با ما
+              </button>
+              <span className="text-neutral-700">·</span>
               <button type="button" onClick={() => onNavigate("admin")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
                 پنل مدیریت
               </button>

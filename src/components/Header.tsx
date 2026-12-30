@@ -16,6 +16,7 @@ interface HeaderProps {
 const PRIMARY_LINKS: Array<{ route: RouteView; label: string }> = [
   { route: "home", label: "صفحه نخست" },
   { route: "store", label: "فروشگاه کتاب" },
+  { route: "contact", label: "تماس با ما" },
 ];
 
 export function Header({

@@ -113,6 +113,22 @@ export const updateCommentStatus: typeof pgRepo.updateCommentStatus = (id, statu
 export const deleteCommentRecord: typeof pgRepo.deleteCommentRecord = (id) =>
   useSupabase() ? sbRepo.deleteCommentRecord(id) : pgRepo.deleteCommentRecord(id);
 
+// Ad Banners
+export const listAdBanners: typeof pgRepo.listAdBanners = () =>
+  useSupabase() ? sbRepo.listAdBanners() : pgRepo.listAdBanners();
+export const upsertAdBanner: typeof pgRepo.upsertAdBanner = (banner) =>
+  useSupabase() ? sbRepo.upsertAdBanner(banner) : pgRepo.upsertAdBanner(banner);
+
+// Contact Messages
+export const listContactMessages: typeof pgRepo.listContactMessages = () =>
+  useSupabase() ? sbRepo.listContactMessages() : pgRepo.listContactMessages();
+export const createContactMessageRecord: typeof pgRepo.createContactMessageRecord = (input) =>
+  useSupabase() ? sbRepo.createContactMessageRecord(input) : pgRepo.createContactMessageRecord(input);
+export const updateContactMessageStatus: typeof pgRepo.updateContactMessageStatus = (id, status) =>
+  useSupabase() ? sbRepo.updateContactMessageStatus(id, status) : pgRepo.updateContactMessageStatus(id, status);
+export const deleteContactMessageRecord: typeof pgRepo.deleteContactMessageRecord = (id) =>
+  useSupabase() ? sbRepo.deleteContactMessageRecord(id) : pgRepo.deleteContactMessageRecord(id);
+
 // Media upload (Supabase Storage)
 export const isSupabaseStorageAvailable = (): boolean => useSupabase();
 export const uploadMediaFile = sbRepo.uploadMediaToSupabase;

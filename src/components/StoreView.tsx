@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Minus, Plus, ReceiptText, Search, X } from "lucide-react";
 import type { OrderRecord, Product, ProductCategoryId } from "../types";
-import { formatToman, toPersianDigits } from "../utils/format";
+import { formatToman, isBookProduct, isQuarterlyMagazine, toPersianDigits } from "../utils/format";
 import { MediaFallback } from "./MediaFallback";
 import { BookCoverArt } from "./BookCoverArt";
+
+export type StoreFilterId = "all" | "magazines" | "books" | Exclude<ProductCategoryId, "all">;
 
 interface StoreViewProps {
   products: Product[];
@@ -11,14 +13,17 @@ interface StoreViewProps {
   onSelectProduct: (product: Product | null) => void;
   onAddToCart: (product: Product, quantity?: number) => void;
   orders: OrderRecord[];
+  initialFilter?: StoreFilterId;
 }
 
-const CATEGORIES: Array<{ id: ProductCategoryId; label: string }> = [
+const CATEGORIES: Array<{ id: StoreFilterId; label: string }> = [
   { id: "all", label: "همه آثار" },
+  { id: "magazines", label: "فصلنامه‌ها" },
+  { id: "books", label: "همه کتاب‌ها" },
   { id: "tech-books", label: "کتاب فناوری و AI" },
   { id: "business-books", label: "مدیریت و کسب‌وکار" },
   { id: "growth-books", label: "توسعه فردی" },
-  { id: "cultural-goods", label: "کالاهای فرهنگی و مجله" },
+  { id: "cultural-goods", label: "کالاهای فرهنگی" },
 ];
 
 export function StoreView({
@@ -27,16 +32,25 @@ export function StoreView({
   onSelectProduct,
   onAddToCart,
   orders,
+  initialFilter = "all",
 }: StoreViewProps) {
-  const [category, setCategory] = useState<ProductCategoryId>("all");
+  const [category, setCategory] = useState<StoreFilterId>(initialFilter);
   const [sort, setSort] = useState<"featured" | "price-asc" | "price-desc">("featured");
   const [query, setQuery] = useState("");
   const [pdpQty, setPdpQty] = useState(1);
   const [showOrders, setShowOrders] = useState(false);
 
+  useEffect(() => {
+    setCategory(initialFilter);
+  }, [initialFilter]);
+
   const filtered = products
     .filter((p) => {
-      if (category !== "all" && p.category !== category) return false;
+      if (category === "magazines" && !isQuarterlyMagazine(p)) return false;
+      if (category === "books" && !isBookProduct(p)) return false;
+      if (category !== "all" && category !== "magazines" && category !== "books" && p.category !== category) {
+        return false;
+      }
       const q = query.trim().toLowerCase();
       if (!q) return true;
       return (

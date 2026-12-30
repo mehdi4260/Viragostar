@@ -37,6 +37,10 @@ import {
   listApprovedCommentsByArticle,
   listArticles,
   listAuditEntries,
+  createContactMessageRecord,
+  deleteContactMessageRecord,
+  listAdBanners,
+  listContactMessages,
   listDiscounts,
   listOrders,
   listProducts,
@@ -46,20 +50,24 @@ import {
   recordAuditEntry,
   updateArticleRecord,
   updateCommentStatus,
+  updateContactMessageStatus,
   updateDiscountRecord,
   updateOrderRecord,
   updateProductRecord,
   updateSettings,
   updateUserRaw,
   uploadMediaFile,
+  upsertAdBanner,
   upsertFirebaseUser,
 } from "./src/db/store.ts";
 import type {
+  AdBanner,
   AdminRole,
   Article,
   ArticleBlock,
   CategoryId,
   CommentStatus,
+  ContactMessageStatus,
   OrderRecord,
   OrderStatus,
   Product,
@@ -400,12 +408,13 @@ app.get("/api/health", (_req: Request, res: Response) => {
 
 app.get("/api/bootstrap", async (_req: Request, res: Response) => {
   try {
-    const [publishedArticles, activeProducts, settings] = await Promise.all([
+    const [publishedArticles, activeProducts, settings, banners] = await Promise.all([
       listArticles(true),
       listProducts(true),
       getSettings(),
+      listAdBanners().catch(() => []),
     ]);
-    res.json({ articles: publishedArticles, products: activeProducts, settings });
+    res.json({ articles: publishedArticles, products: activeProducts, settings, banners });
   } catch (err) {
     res.status(500).json({ error: errorMessage(err) });
   }
@@ -877,7 +886,7 @@ app.get("/api/admin/auth/me", requireAuth, (req: AuthedRequest, res: Response) =
 
 app.get("/api/admin/overview", requireAuth, async (_req: AuthedRequest, res: Response) => {
   try {
-    const [allArticles, allProducts, allOrders, allDiscounts, allSubscribers, allUsers, allAudit, allComments] = await Promise.all([
+    const [allArticles, allProducts, allOrders, allDiscounts, allSubscribers, allUsers, allAudit, allComments, allMessages] = await Promise.all([
       listArticles(false),
       listProducts(false),
       listOrders(),
@@ -885,7 +894,8 @@ app.get("/api/admin/overview", requireAuth, async (_req: AuthedRequest, res: Res
       listSubscribers(),
       listUsersRaw(),
       listAuditEntries(8),
-      listAllComments(),
+      listAllComments().catch(() => []),
+      listContactMessages().catch(() => []),
     ]);
 
     const publishedArticles = allArticles.filter((a) => (a.status ?? "published") === "published").length;
@@ -897,6 +907,7 @@ app.get("/api/admin/overview", requireAuth, async (_req: AuthedRequest, res: Res
     const totalRevenue = paidOrders.reduce((sum, o) => sum + o.totalAmount, 0);
     const pendingOrders = allOrders.filter((o) => o.status === "awaiting_payment" || o.status === "processing").length;
     const pendingComments = allComments.filter((c) => c.status === "pending").length;
+    const unreadMessages = allMessages.filter((m) => m.status === "unread").length;
 
     const categoryCounts: Record<string, number> = {};
     for (const art of allArticles) {
@@ -914,6 +925,7 @@ app.get("/api/admin/overview", requireAuth, async (_req: AuthedRequest, res: Res
         paidOrdersCount: paidOrders.length,
         pendingOrders,
         pendingComments,
+        unreadMessages,
         totalRevenue,
         newsletterCount: allSubscribers.length,
         activeDiscounts: allDiscounts.filter((d) => d.active).length,
@@ -1744,6 +1756,163 @@ app.post(
     }
   }
 );
+
+// ==================== AD BANNERS & CONTACT MESSAGES ====================
+
+const contactRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+
+function isValidBannerLink(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/")) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+app.get("/api/banners", async (_req: Request, res: Response) => {
+  try {
+    const banners = await listAdBanners();
+    res.json({ banners });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.get("/api/admin/banners", requireAuth, requireRoles("super_admin", "editor"), async (_req: AuthedRequest, res: Response) => {
+  try {
+    const banners = await listAdBanners();
+    res.json({ banners });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.put("/api/admin/banners/:slot", requireAuth, requireRoles("super_admin", "editor"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const slot = req.params.slot === "mid-feed" ? "mid-feed" : req.params.slot === "top-editorial" ? "top-editorial" : null;
+    if (!slot) {
+      return res.status(400).json({ error: "شناسه جایگاه بنر نامعتبر است." });
+    }
+    const title = String(req.body?.title ?? "").trim().slice(0, 140);
+    const subtitle = String(req.body?.subtitle ?? "").trim().slice(0, 260);
+    const label = String(req.body?.label ?? "").trim().slice(0, 60);
+    const ctaLabel = String(req.body?.ctaLabel ?? "مشاهده").trim().slice(0, 60);
+    const linkUrl = String(req.body?.linkUrl ?? "/contact").trim();
+    const image = String(req.body?.image ?? "").trim();
+    const active = req.body?.active !== false;
+
+    if (!title) {
+      return res.status(400).json({ error: "عنوان بنر نمی‌تواند خالی باشد." });
+    }
+    if (!isValidBannerLink(linkUrl)) {
+      return res.status(400).json({ error: "لینک بنر باید یک مسیر داخلی (مثل /contact) یا نشانی http/https معتبر باشد." });
+    }
+    if (image && !isValidBannerLink(image)) {
+      return res.status(400).json({ error: "نشانی تصویر بنر معتبر نیست." });
+    }
+
+    const banner: AdBanner = {
+      id: `banner-${slot}`,
+      slot,
+      label,
+      title,
+      subtitle,
+      ctaLabel,
+      linkUrl,
+      image: image || undefined,
+      active,
+    };
+    const saved = await upsertAdBanner(banner);
+    await audit(req.admin!, "update_banner", slot, `به‌روزرسانی بنر تبلیغاتی (${slot})`);
+    return res.json({ banner: saved });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.post("/api/contact", async (req: Request, res: Response) => {
+  try {
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    const now = Date.now();
+    const entry = contactRateLimitMap.get(ip);
+    if (entry && now < entry.resetAt) {
+      if (entry.count >= 5) {
+        return res.status(429).json({ error: "تعداد درخواست‌های شما زیاد است. لطفاً چند دقیقه بعد دوباره تلاش کنید." });
+      }
+      entry.count += 1;
+    } else {
+      contactRateLimitMap.set(ip, { count: 1, resetAt: now + 10 * 60 * 1000 });
+    }
+
+    const fullName = String(req.body?.fullName ?? "").trim().slice(0, 100);
+    const email = String(req.body?.email ?? "").trim().slice(0, 160);
+    const phone = String(req.body?.phone ?? "").trim().slice(0, 30);
+    const subject = String(req.body?.subject ?? "").trim().slice(0, 120);
+    const message = String(req.body?.message ?? "").trim().slice(0, 3000);
+
+    if (fullName.length < 2) {
+      return res.status(400).json({ error: "لطفاً نام و نام خانوادگی خود را وارد کنید." });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: "لطفاً یک نشانی ایمیل معتبر وارد کنید." });
+    }
+    if (subject.length < 2) {
+      return res.status(400).json({ error: "لطفاً موضوع پیام را انتخاب کنید." });
+    }
+    if (message.length < 10) {
+      return res.status(400).json({ error: "متن پیام باید حداقل ۱۰ کاراکتر باشد." });
+    }
+
+    await createContactMessageRecord({ fullName, email, phone, subject, message });
+    return res.status(201).json({
+      ok: true,
+      message: "پیام شما با موفقیت ثبت شد. تحریریه و پشتیبانی ویراگستر در کوتاه‌ترین زمان با شما تماس می‌گیرند.",
+    });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+const VALID_MSG_STATUSES = new Set<ContactMessageStatus>(["unread", "read", "replied"]);
+
+app.get("/api/admin/messages", requireAuth, requireRoles("super_admin", "editor"), async (_req: AuthedRequest, res: Response) => {
+  try {
+    const messages = await listContactMessages();
+    res.json({ messages });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.patch("/api/admin/messages/:id", requireAuth, requireRoles("super_admin", "editor"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const status = String(req.body?.status ?? "").trim() as ContactMessageStatus;
+    if (!VALID_MSG_STATUSES.has(status)) {
+      return res.status(400).json({ error: "وضعیت پیام نامعتبر است." });
+    }
+    const updated = await updateContactMessageStatus(req.params.id, status);
+    if (!updated) return res.status(404).json({ error: "پیام یافت نشد." });
+    await audit(req.admin!, "update_message_status", updated.id, `تغییر وضعیت پیام تماس به ${status}`);
+    return res.json({ message: updated });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.delete("/api/admin/messages/:id", requireAuth, requireRoles("super_admin", "editor"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const removed = await deleteContactMessageRecord(req.params.id);
+    if (!removed) return res.status(404).json({ error: "پیام یافت نشد." });
+    await audit(req.admin!, "delete_message", removed.id, `حذف پیام تماس ${removed.fullName}`);
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
 
 // ==================== SERVER START ====================
 

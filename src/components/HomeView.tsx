@@ -1,18 +1,22 @@
-import { ArrowLeft, Moon, Search, Sun } from "lucide-react";
-import type { Article, CategoryId, Product, RouteView } from "../types";
+import { ArrowLeft, BookOpen, Moon, Newspaper, Search, Sun } from "lucide-react";
+import type { AdBanner, Article, CategoryId, Product, RouteView } from "../types";
 import {
   CATEGORY_LABELS,
   CATEGORY_SHORT_LABELS,
   formatToman,
+  isBookProduct,
+  isQuarterlyMagazine,
   toPersianDigits,
 } from "../utils/format";
 import { MediaFallback } from "./MediaFallback";
 import { ArticleCoverArt } from "./ArticleCoverArt";
 import { BookCoverArt } from "./BookCoverArt";
+import { AdBannerSlot } from "./AdBannerSlot";
 
 interface HomeViewProps {
   articles: Article[];
   products: Product[];
+  banners?: AdBanner[];
   darkMode: boolean;
   onToggleDarkMode: () => void;
   searchQuery: string;
@@ -20,6 +24,8 @@ interface HomeViewProps {
   onOpenArticle: (article: Article) => void;
   onOpenCategory: (category: CategoryId) => void;
   onNavigate: (route: RouteView) => void;
+  onNavigatePath?: (path: string) => void;
+  onOpenStoreFilter?: (filter: "all" | "magazines" | "books") => void;
   onSelectProduct: (product: Product) => void;
   onAddToCart: (product: Product) => void;
 }
@@ -27,6 +33,7 @@ interface HomeViewProps {
 export function HomeView({
   articles,
   products,
+  banners = [],
   darkMode,
   onToggleDarkMode,
   searchQuery,
@@ -34,6 +41,8 @@ export function HomeView({
   onOpenArticle,
   onOpenCategory,
   onNavigate,
+  onNavigatePath,
+  onOpenStoreFilter,
   onSelectProduct,
   onAddToCart,
 }: HomeViewProps) {
@@ -77,7 +86,13 @@ export function HomeView({
       a.category === "entertainment"
   );
 
-  const showcaseProducts = products.slice(0, 3);
+  const quarterlyMagazines = products.filter(isQuarterlyMagazine);
+  const featuredMagazine = quarterlyMagazines[0];
+  const secondaryMagazines = quarterlyMagazines.slice(1, 3);
+  const booksOnly = products.filter(isBookProduct);
+
+  const topBanner = banners.find((b) => b.slot === "top-editorial");
+  const midBanner = banners.find((b) => b.slot === "mid-feed");
 
   return (
     <div className="bg-white dark:bg-[#090C0E]">
@@ -260,6 +275,17 @@ export function HomeView({
             </div>
           </section>
 
+          {/* AD BANNER SLOT 1 — Top Editorial Placement */}
+          {topBanner && topBanner.active && (
+            <div className="pb-14">
+              <AdBannerSlot
+                banner={topBanner}
+                variant="teal"
+                onNavigateInternal={onNavigatePath}
+              />
+            </div>
+          )}
+
           {/* SECTION 2: Iran & World Tech + Data Center */}
           <section className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 pb-16">
             <div className="flex items-end justify-between pb-3.5 mb-7 border-b-2 border-[#0A0B0E] dark:border-neutral-700">
@@ -416,6 +442,17 @@ export function HomeView({
             </div>
           </section>
 
+          {/* AD BANNER SLOT 2 — Mid-Feed Sponsorship Placement */}
+          {midBanner && midBanner.active && (
+            <div className="pt-14">
+              <AdBannerSlot
+                banner={midBanner}
+                variant="magenta"
+                onNavigateInternal={onNavigatePath}
+              />
+            </div>
+          )}
+
           {/* SECTION 4: Editorial, Quarterly Archive, Caricature & Entertainment */}
           {magazineCorner.length > 0 && (
             <section className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8 py-16">
@@ -466,28 +503,201 @@ export function HomeView({
             </section>
           )}
 
-          {/* SECTION 5: Warm Archival Cultural Bookstore Band */}
-          <section className="bg-[#F4F3F0] dark:bg-[#101418] py-16 border-y border-neutral-200 dark:border-neutral-800">
+          {/* SECTION 5: Dedicated Quarterly Magazine Sales Block */}
+          {quarterlyMagazines.length > 0 && (
+            <section className="bg-[#0B0E11] text-white py-16 border-y border-neutral-800">
+              <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 mb-10 border-b border-neutral-800">
+                  <div>
+                    <p className="inline-flex items-center gap-1.5 text-xs font-bold text-[#F07AB4] mb-2">
+                      <Newspaper className="w-3.5 h-3.5" />
+                      <span>فروش نسخه چاپی فصلنامه</span>
+                    </p>
+                    <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
+                      شماره‌های فصلنامه چاپی ویراگستر
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => (onOpenStoreFilter ? onOpenStoreFilter("magazines") : onNavigate("store"))}
+                    className="inline-flex items-center gap-1.5 text-sm font-bold text-[#3BD1C9] hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <span>مشاهده همه فصلنامه‌ها</span>
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-stretch">
+                  {featuredMagazine && (
+                    <article className="lg:col-span-7 rounded-xl overflow-hidden bg-[#12161D] border border-neutral-800 grid grid-cols-1 sm:grid-cols-12">
+                      <button
+                        type="button"
+                        onClick={() => onSelectProduct(featuredMagazine)}
+                        className="sm:col-span-5 aspect-[3/4] sm:aspect-auto w-full h-full overflow-hidden bg-[#1A1F28] cursor-pointer"
+                      >
+                        {featuredMagazine.image ? (
+                          <MediaFallback
+                            src={featuredMagazine.image}
+                            alt={featuredMagazine.title}
+                            className="w-full h-full object-cover transition-transform duration-500 hover:scale-[1.04]"
+                          />
+                        ) : (
+                          <BookCoverArt
+                            title={featuredMagazine.title}
+                            subtitle={featuredMagazine.coverSubtitle}
+                            edition={featuredMagazine.coverEdition}
+                            variant={featuredMagazine.coverVariant}
+                          />
+                        )}
+                      </button>
+
+                      <div className="sm:col-span-7 p-6 sm:p-7 flex flex-col justify-between">
+                        <div>
+                          <p className="text-xs font-medium text-neutral-400 mb-2">
+                            {featuredMagazine.coverEdition || featuredMagazine.categoryLabel}
+                            <span aria-hidden="true" className="mx-1.5">·</span>
+                            <span>{featuredMagazine.stockLabel}</span>
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => onSelectProduct(featuredMagazine)}
+                            className="text-right cursor-pointer"
+                          >
+                            <h3 className="text-xl sm:text-2xl font-extrabold text-white leading-snug hover:text-[#3BD1C9] transition-colors">
+                              {featuredMagazine.title}
+                            </h3>
+                          </button>
+                          <p className="mt-3 text-sm leading-7 text-neutral-300 line-clamp-3">
+                            {featuredMagazine.synopsis}
+                          </p>
+                        </div>
+
+                        <div className="mt-6 pt-5 border-t border-neutral-800 flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            {featuredMagazine.oldPrice && (
+                              <span className="block text-[11px] text-neutral-500 line-through tabular-nums">
+                                {formatToman(featuredMagazine.oldPrice)}
+                              </span>
+                            )}
+                            <span className="text-lg font-extrabold text-white tabular-nums">
+                              {formatToman(featuredMagazine.price)}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onSelectProduct(featuredMagazine)}
+                              className="px-3.5 py-2.5 text-xs font-semibold rounded-md border border-neutral-700 text-neutral-200 hover:border-[#3BD1C9] hover:text-white transition-colors cursor-pointer"
+                            >
+                              جزئیات شماره
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onAddToCart(featuredMagazine)}
+                              className="px-4 py-2.5 text-xs font-bold rounded-md bg-[#B1005D] text-white hover:bg-[#8E004A] transition-colors whitespace-nowrap cursor-pointer"
+                            >
+                              خرید فصلنامه
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </article>
+                  )}
+
+                  <div className="lg:col-span-5 flex flex-col gap-4">
+                    {secondaryMagazines.map((mag) => (
+                      <article
+                        key={mag.id}
+                        className="flex-1 rounded-xl overflow-hidden bg-[#12161D] border border-neutral-800 p-4 flex items-center gap-4"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSelectProduct(mag)}
+                          className="w-24 sm:w-28 aspect-[3/4] shrink-0 rounded-lg overflow-hidden bg-[#1A1F28] cursor-pointer"
+                        >
+                          {mag.image ? (
+                            <MediaFallback
+                              src={mag.image}
+                              alt={mag.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <BookCoverArt
+                              title={mag.title}
+                              subtitle={mag.coverSubtitle}
+                              edition={mag.coverEdition}
+                              variant={mag.coverVariant}
+                              compact
+                            />
+                          )}
+                        </button>
+
+                        <div className="flex-1 min-w-0 flex flex-col justify-between h-full">
+                          <div>
+                            <p className="text-[11px] font-medium text-[#3BD1C9] mb-1">
+                              {mag.coverEdition || mag.categoryLabel}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => onSelectProduct(mag)}
+                              className="text-right cursor-pointer"
+                            >
+                              <h3 className="text-sm sm:text-[15px] font-bold text-white leading-6 hover:text-[#F07AB4] transition-colors line-clamp-2">
+                                {mag.title}
+                              </h3>
+                            </button>
+                            <p className="mt-1 text-xs text-neutral-400 line-clamp-2">
+                              {mag.coverSubtitle || mag.synopsis}
+                            </p>
+                          </div>
+
+                          <div className="mt-3 pt-2.5 border-t border-neutral-800 flex items-center justify-between gap-2">
+                            <span className="text-sm font-extrabold text-white tabular-nums">
+                              {formatToman(mag.price)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onAddToCart(mag)}
+                              className="px-3 py-1.5 text-[11px] font-bold rounded-md bg-[#2DBDB6] text-[#090C0E] hover:bg-[#3BD1C9] transition-colors whitespace-nowrap cursor-pointer"
+                            >
+                              افزودن به سبد
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* SECTION 6: Dedicated Book Sales Block */}
+          <section className="bg-[#F4F3F0] dark:bg-[#101418] py-16 border-b border-neutral-200 dark:border-neutral-800">
             <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8">
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 mb-10 border-b border-neutral-300/80 dark:border-neutral-800">
                 <div>
-                  <p className="text-xs font-bold text-[#B1005D] dark:text-[#3BD1C9] mb-2">فروشگاه و انتشارات</p>
+                  <p className="inline-flex items-center gap-1.5 text-xs font-bold text-[#B1005D] dark:text-[#3BD1C9] mb-2">
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>فروشگاه کتاب ویراگستر</span>
+                  </p>
                   <h2 className="text-2xl sm:text-3xl font-extrabold text-[#0A0B0E] dark:text-white">
-                    کتاب‌های مرجع و کالاهای فرهنگی ویراگستر
+                    کتاب‌های تخصصی فناوری، مدیریت و توسعه فردی
                   </h2>
                 </div>
                 <button
                   type="button"
-                  onClick={() => onNavigate("store")}
+                  onClick={() => (onOpenStoreFilter ? onOpenStoreFilter("books") : onNavigate("store"))}
                   className="inline-flex items-center gap-1.5 text-sm font-bold text-[#0A0B0E] dark:text-white hover:text-[#B1005D] dark:hover:text-[#3BD1C9] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <span>ورود به فروشگاه کامل</span>
+                  <span>مشاهده همه کتاب‌ها</span>
                   <ArrowLeft className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-7">
-                {showcaseProducts.map((product) => (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                {booksOnly.slice(0, 4).map((product) => (
                   <article
                     key={product.id}
                     className="group flex flex-col bg-white dark:bg-[#151A1F] rounded-lg overflow-hidden border border-neutral-200/80 dark:border-neutral-800 transition-transform duration-200 hover:-translate-y-1"
@@ -495,7 +705,7 @@ export function HomeView({
                     <button
                       type="button"
                       onClick={() => onSelectProduct(product)}
-                      className="aspect-[4/3] w-full overflow-hidden bg-[#EAE6DE] dark:bg-[#1B2027] cursor-pointer"
+                      className="aspect-[3/4] w-full overflow-hidden bg-[#EAE6DE] dark:bg-[#1B2027] cursor-pointer"
                     >
                       {product.image ? (
                         <MediaFallback
@@ -514,9 +724,9 @@ export function HomeView({
                       )}
                     </button>
 
-                    <div className="p-5 flex-1 flex flex-col justify-between">
+                    <div className="p-4 flex-1 flex flex-col justify-between">
                       <div>
-                        <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1.5">
+                        <p className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 mb-1.5">
                           {product.categoryLabel} · {product.stockLabel}
                         </p>
                         <button
@@ -524,7 +734,7 @@ export function HomeView({
                           onClick={() => onSelectProduct(product)}
                           className="text-right cursor-pointer"
                         >
-                          <h3 className="text-base font-extrabold text-[#0A0B0E] dark:text-white leading-7 group-hover:text-[#B1005D] dark:group-hover:text-[#3BD1C9] transition-colors">
+                          <h3 className="text-sm font-extrabold text-[#0A0B0E] dark:text-white leading-6 group-hover:text-[#B1005D] dark:group-hover:text-[#3BD1C9] transition-colors line-clamp-2">
                             {product.title}
                           </h3>
                         </button>
@@ -533,14 +743,21 @@ export function HomeView({
                         </p>
                       </div>
 
-                      <div className="mt-5 pt-4 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-3">
-                        <span className="text-base font-extrabold text-[#0A0B0E] dark:text-white tabular-nums">
-                          {formatToman(product.price)}
-                        </span>
+                      <div className="mt-4 pt-3.5 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-2">
+                        <div>
+                          {product.oldPrice && (
+                            <span className="block text-[10px] text-neutral-400 line-through tabular-nums">
+                              {formatToman(product.oldPrice)}
+                            </span>
+                          )}
+                          <span className="text-sm font-extrabold text-[#0A0B0E] dark:text-white tabular-nums">
+                            {formatToman(product.price)}
+                          </span>
+                        </div>
                         <button
                           type="button"
                           onClick={() => onAddToCart(product)}
-                          className="px-4 py-2 text-xs font-bold rounded-md bg-[#0B0E11] text-white dark:bg-[#2DBDB6] dark:text-[#090C0E] hover:bg-[#B1005D] dark:hover:bg-[#3BD1C9] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          className="px-3 py-1.5 text-[11px] font-bold rounded-md bg-[#0B0E11] text-white dark:bg-[#2DBDB6] dark:text-[#090C0E] hover:bg-[#B1005D] dark:hover:bg-[#3BD1C9] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           افزودن به سبد
                         </button>
