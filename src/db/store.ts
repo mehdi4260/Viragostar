@@ -100,3 +100,20 @@ export const recordAuditEntry: typeof pgRepo.recordAuditEntry = (input) =>
   useSupabase() ? sbRepo.recordAuditEntry(input) : pgRepo.recordAuditEntry(input);
 export const listAuditEntries: typeof pgRepo.listAuditEntries = (limit = 250) =>
   useSupabase() ? sbRepo.listAuditEntries(limit) : pgRepo.listAuditEntries(limit);
+
+// Comments
+export const listApprovedCommentsByArticle: typeof pgRepo.listApprovedCommentsByArticle = (articleId) =>
+  useSupabase() ? sbRepo.listApprovedCommentsByArticle(articleId) : pgRepo.listApprovedCommentsByArticle(articleId);
+export const listAllComments: typeof pgRepo.listAllComments = () =>
+  useSupabase() ? sbRepo.listAllComments() : pgRepo.listAllComments();
+export const createCommentRecord: typeof pgRepo.createCommentRecord = (input) =>
+  useSupabase() ? sbRepo.createCommentRecord(input) : pgRepo.createCommentRecord(input);
+export const updateCommentStatus: typeof pgRepo.updateCommentStatus = (id, status) =>
+  useSupabase() ? sbRepo.updateCommentStatus(id, status) : pgRepo.updateCommentStatus(id, status);
+export const deleteCommentRecord: typeof pgRepo.deleteCommentRecord = (id) =>
+  useSupabase() ? sbRepo.deleteCommentRecord(id) : pgRepo.deleteCommentRecord(id);
+
+// Media upload (Supabase Storage)
+export const isSupabaseStorageAvailable = (): boolean => useSupabase();
+export const uploadMediaFile = sbRepo.uploadMediaToSupabase;
+

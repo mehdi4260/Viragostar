@@ -86,9 +86,17 @@ export function Footer({ settings, onNavigate, onOpenCategory }: FooterProps) {
                 </li>
               ))}
             </ul>
-            <div className="mt-4 pt-3 border-t border-neutral-800/80 flex items-center gap-3 text-xs text-neutral-400">
+            <div className="mt-4 pt-3 border-t border-neutral-800/80 flex flex-wrap items-center gap-3 text-xs text-neutral-400">
               <button type="button" onClick={() => onNavigate("store")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
                 فروشگاه کتاب
+              </button>
+              <span className="text-neutral-700">·</span>
+              <button type="button" onClick={() => onNavigate("track")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
+                پیگیری سفارش
+              </button>
+              <span className="text-neutral-700">·</span>
+              <button type="button" onClick={() => onNavigate("saved")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">
+                نشان‌شده‌ها
               </button>
               <span className="text-neutral-700">·</span>
               <button type="button" onClick={() => onNavigate("admin")} className="hover:text-[#3BD1C9] cursor-pointer transition-colors">

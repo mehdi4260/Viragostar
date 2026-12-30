@@ -17,9 +17,13 @@ export type RouteView =
   | "category"
   | "store"
   | "article"
+  | "saved"
+  | "track"
   | "admin";
 
 export type AdminRole = "super_admin" | "editor" | "store_manager";
+
+export type CommentStatus = "pending" | "approved" | "rejected";
 
 export type OrderStatus =
   | "awaiting_payment"
@@ -45,6 +49,7 @@ export interface Article {
   readTime: string;
   image?: string;
   imageCaption?: string;
+  pdfUrl?: string;
   accentTone?: string;
   featured?: boolean;
   status?: "published" | "draft";
@@ -52,6 +57,17 @@ export interface Article {
   keyTakeaways: string[];
   content: ArticleBlock[];
   updatedAt?: string;
+}
+
+export interface ArticleComment {
+  id: string;
+  articleId: string;
+  articleTitle?: string;
+  authorName: string;
+  authorEmail?: string;
+  body: string;
+  status: CommentStatus;
+  createdAt: string;
 }
 
 export interface Product {

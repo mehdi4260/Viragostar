@@ -33,6 +33,7 @@ export const articles = pgTable("articles", {
   readTime: text("read_time").notNull().default("۵ دقیقه"),
   image: text("image"),
   imageCaption: text("image_caption"),
+  pdfUrl: text("pdf_url"),
   accentTone: text("accent_tone").default("teal"),
   featured: boolean("featured").notNull().default(false),
   status: text("status").notNull().default("published"), // published | draft
@@ -136,5 +137,15 @@ export const auditLogs = pgTable("audit_logs", {
   action: text("action").notNull(),
   target: text("target").notNull().default(""),
   details: text("details").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const comments = pgTable("comments", {
+  id: text("id").primaryKey(),
+  articleId: text("article_id").notNull(),
+  authorName: text("author_name").notNull(),
+  authorEmail: text("author_email").notNull().default(""),
+  body: text("body").notNull(),
+  status: text("status").notNull().default("pending"), // pending | approved | rejected
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });

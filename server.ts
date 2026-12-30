@@ -11,11 +11,13 @@ import {
   addSubscriber,
   countUsers,
   createArticleRecord,
+  createCommentRecord,
   createDiscountRecord,
   createOrderRecord,
   createProductRecord,
   createUserRaw,
   deleteArticleRecord,
+  deleteCommentRecord,
   deleteDiscountRecord,
   deleteOrderRecord,
   deleteProductRecord,
@@ -30,6 +32,9 @@ import {
   getUserByIdRaw,
   getUserByUidRaw,
   incrementDiscountUsage,
+  isSupabaseStorageAvailable,
+  listAllComments,
+  listApprovedCommentsByArticle,
   listArticles,
   listAuditEntries,
   listDiscounts,
@@ -40,11 +45,13 @@ import {
   mapUserPublic,
   recordAuditEntry,
   updateArticleRecord,
+  updateCommentStatus,
   updateDiscountRecord,
   updateOrderRecord,
   updateProductRecord,
   updateSettings,
   updateUserRaw,
+  uploadMediaFile,
   upsertFirebaseUser,
 } from "./src/db/store.ts";
 import type {
@@ -52,6 +59,7 @@ import type {
   Article,
   ArticleBlock,
   CategoryId,
+  CommentStatus,
   OrderRecord,
   OrderStatus,
   Product,
@@ -869,7 +877,7 @@ app.get("/api/admin/auth/me", requireAuth, (req: AuthedRequest, res: Response) =
 
 app.get("/api/admin/overview", requireAuth, async (_req: AuthedRequest, res: Response) => {
   try {
-    const [allArticles, allProducts, allOrders, allDiscounts, allSubscribers, allUsers, allAudit] = await Promise.all([
+    const [allArticles, allProducts, allOrders, allDiscounts, allSubscribers, allUsers, allAudit, allComments] = await Promise.all([
       listArticles(false),
       listProducts(false),
       listOrders(),
@@ -877,6 +885,7 @@ app.get("/api/admin/overview", requireAuth, async (_req: AuthedRequest, res: Res
       listSubscribers(),
       listUsersRaw(),
       listAuditEntries(8),
+      listAllComments(),
     ]);
 
     const publishedArticles = allArticles.filter((a) => (a.status ?? "published") === "published").length;
@@ -887,6 +896,7 @@ app.get("/api/admin/overview", requireAuth, async (_req: AuthedRequest, res: Res
     );
     const totalRevenue = paidOrders.reduce((sum, o) => sum + o.totalAmount, 0);
     const pendingOrders = allOrders.filter((o) => o.status === "awaiting_payment" || o.status === "processing").length;
+    const pendingComments = allComments.filter((c) => c.status === "pending").length;
 
     const categoryCounts: Record<string, number> = {};
     for (const art of allArticles) {
@@ -903,6 +913,7 @@ app.get("/api/admin/overview", requireAuth, async (_req: AuthedRequest, res: Res
         totalOrders: allOrders.length,
         paidOrdersCount: paidOrders.length,
         pendingOrders,
+        pendingComments,
         totalRevenue,
         newsletterCount: allSubscribers.length,
         activeDiscounts: allDiscounts.filter((d) => d.active).length,
@@ -944,6 +955,10 @@ app.post("/api/admin/articles", requireAuth, requireRoles("super_admin", "editor
     if (!isSafeMediaUrl(image)) {
       return res.status(400).json({ error: "نشانی تصویر مقاله معتبر نیست." });
     }
+    const pdfUrl = String(body.pdfUrl ?? "").trim();
+    if (!isSafeMediaUrl(pdfUrl)) {
+      return res.status(400).json({ error: "نشانی فایل PDF معتبر نیست." });
+    }
 
     const baseId = sanitizeId(body.id || "", "article");
     const existing = await getArticleById(baseId);
@@ -972,6 +987,7 @@ app.post("/api/admin/articles", requireAuth, requireRoles("super_admin", "editor
       readTime: String(body.readTime ?? "۵ دقیقه").trim().slice(0, 40),
       image: image || undefined,
       imageCaption: String(body.imageCaption ?? "").trim().slice(0, 240) || undefined,
+      pdfUrl: pdfUrl || undefined,
       accentTone: String(body.accentTone ?? "teal").trim().slice(0, 24),
       featured: Boolean(body.featured),
       status: body.status === "draft" ? "draft" : "published",
@@ -1009,6 +1025,10 @@ app.put("/api/admin/articles/:id", requireAuth, requireRoles("super_admin", "edi
     if (!isSafeMediaUrl(image)) {
       return res.status(400).json({ error: "نشانی تصویر مقاله معتبر نیست." });
     }
+    const pdfUrl = body.pdfUrl !== undefined ? String(body.pdfUrl).trim() : existing.pdfUrl ?? "";
+    if (!isSafeMediaUrl(pdfUrl)) {
+      return res.status(400).json({ error: "نشانی فایل PDF معتبر نیست." });
+    }
 
     const blocks: ArticleBlock[] = Array.isArray(body.content)
       ? body.content
@@ -1032,6 +1052,7 @@ app.put("/api/admin/articles/:id", requireAuth, requireRoles("super_admin", "edi
       readTime: body.readTime !== undefined ? String(body.readTime).trim().slice(0, 40) : existing.readTime,
       image: image || undefined,
       imageCaption: body.imageCaption !== undefined ? String(body.imageCaption).trim().slice(0, 240) || undefined : existing.imageCaption,
+      pdfUrl: pdfUrl || undefined,
       accentTone: body.accentTone !== undefined ? String(body.accentTone).trim().slice(0, 24) : existing.accentTone,
       featured: body.featured !== undefined ? Boolean(body.featured) : existing.featured,
       status: body.status === "draft" ? "draft" : body.status === "published" ? "published" : existing.status ?? "published",
@@ -1508,6 +1529,221 @@ app.get("/api/admin/audit", requireAuth, requireRoles("super_admin"), async (_re
     res.status(500).json({ error: errorMessage(err) });
   }
 });
+
+// ==================== PUBLIC COMMENTS & ORDER TRACKING ====================
+
+const commentRateLimits = new Map<string, { count: number; resetAt: number }>();
+
+function checkCommentRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const rec = commentRateLimits.get(ip);
+  if (!rec || now > rec.resetAt) {
+    commentRateLimits.set(ip, { count: 1, resetAt: now + 10 * 60 * 1000 });
+    return true;
+  }
+  if (rec.count >= 6) return false;
+  rec.count += 1;
+  return true;
+}
+
+function normalizePhoneDigits(raw: string): string {
+  const persianMap = "۰۱۲۳۴۵۶۷۸۹";
+  const arabicMap = "٠١٢٣٤٥٦٧٨٩";
+  return String(raw || "")
+    .replace(/[۰-۹]/g, (d) => String(persianMap.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String(arabicMap.indexOf(d)))
+    .replace(/\D/g, "");
+}
+
+app.get("/api/articles/:id/comments", async (req: Request, res: Response) => {
+  try {
+    const comments = await listApprovedCommentsByArticle(req.params.id);
+    res.json({ comments });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.post("/api/articles/:id/comments", async (req: Request, res: Response) => {
+  try {
+    const clientIp = req.ip || req.socket.remoteAddress || "unknown";
+    if (!checkCommentRateLimit(clientIp)) {
+      return res.status(429).json({
+        error: "تعداد دیدگاه‌های ارسالی زیاد بوده است. لطفاً چند دقیقه دیگر دوباره تلاش کنید.",
+      });
+    }
+    const article = await getArticleById(req.params.id);
+    if (!article || (article.status ?? "published") !== "published") {
+      return res.status(404).json({ error: "مقاله مورد نظر یافت نشد." });
+    }
+    const authorName = String(req.body?.authorName ?? "").trim();
+    const authorEmail = String(req.body?.authorEmail ?? "").trim().toLowerCase();
+    const body = String(req.body?.body ?? "").trim();
+
+    if (authorName.length < 2 || authorName.length > 80) {
+      return res.status(400).json({ error: "لطفاً نام خود را (بین ۲ تا ۸۰ کاراکتر) وارد کنید." });
+    }
+    if (authorEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(authorEmail)) {
+      return res.status(400).json({ error: "نشانی ایمیل واردشده معتبر نیست." });
+    }
+    if (body.length < 5 || body.length > 1500) {
+      return res.status(400).json({ error: "متن دیدگاه باید بین ۵ تا ۱۵۰۰ کاراکتر باشد." });
+    }
+
+    const comment = await createCommentRecord({
+      articleId: article.id,
+      authorName,
+      authorEmail,
+      body,
+    });
+    return res.status(201).json({
+      comment,
+      message: "دیدگاه شما با موفقیت ثبت شد و پس از تأیید تحریریه نمایش داده می‌شود.",
+    });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.post("/api/orders/track", async (req: Request, res: Response) => {
+  try {
+    const orderId = String(req.body?.orderId ?? "").trim().toUpperCase();
+    const phoneDigits = normalizePhoneDigits(String(req.body?.phone ?? ""));
+    if (!orderId || phoneDigits.length < 7) {
+      return res.status(400).json({ error: "لطفاً کد پیگیری سفارش و شماره تماس ثبت‌شده را کامل وارد کنید." });
+    }
+    const order = await getOrderById(orderId);
+    if (!order) {
+      return res.status(404).json({ error: "سفارشی با این کد پیگیری یافت نشد." });
+    }
+    const storedPhone = normalizePhoneDigits(order.customer?.phone || "");
+    if (!storedPhone || (storedPhone !== phoneDigits && !storedPhone.endsWith(phoneDigits.slice(-7)))) {
+      return res.status(404).json({ error: "سفارشی با این مشخصات یافت نشد." });
+    }
+    return res.json({
+      order: {
+        orderId: order.orderId,
+        refId: order.refId,
+        status: order.status,
+        gateway: order.gateway,
+        subtotal: order.subtotal,
+        discountCode: order.discountCode,
+        discountAmount: order.discountAmount,
+        shippingCost: order.shippingCost,
+        shippingMethod: order.shippingMethod,
+        totalAmount: order.totalAmount,
+        items: order.items,
+        customerName: order.customer.fullName,
+        city: order.customer.city,
+        paidAt: order.paidAt,
+        createdAt: order.createdAt,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+// ==================== ADMIN COMMENTS & STORAGE UPLOAD ====================
+
+const VALID_COMMENT_STATUSES = new Set<CommentStatus>(["pending", "approved", "rejected"]);
+
+app.get("/api/admin/comments", requireAuth, requireRoles("super_admin", "editor"), async (_req: AuthedRequest, res: Response) => {
+  try {
+    const [allComments, allArticles] = await Promise.all([listAllComments(), listArticles(false)]);
+    const titleMap = new Map(allArticles.map((a) => [a.id, a.title]));
+    res.json({
+      comments: allComments.map((c) => ({
+        ...c,
+        articleTitle: titleMap.get(c.articleId) ?? c.articleId,
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.patch("/api/admin/comments/:id", requireAuth, requireRoles("super_admin", "editor"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const status = String(req.body?.status ?? "").trim() as CommentStatus;
+    if (!VALID_COMMENT_STATUSES.has(status)) {
+      return res.status(400).json({ error: "وضعیت دیدگاه نامعتبر است." });
+    }
+    const updated = await updateCommentStatus(req.params.id, status);
+    if (!updated) return res.status(404).json({ error: "دیدگاه یافت نشد." });
+    await audit(req.admin!, "moderate_comment", updated.id, `تغییر وضعیت دیدگاه به ${status}`);
+    return res.json({ comment: updated });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+app.delete("/api/admin/comments/:id", requireAuth, requireRoles("super_admin", "editor"), async (req: AuthedRequest, res: Response) => {
+  try {
+    const removed = await deleteCommentRecord(req.params.id);
+    if (!removed) return res.status(404).json({ error: "دیدگاه یافت نشد." });
+    await audit(req.admin!, "delete_comment", removed.id, `حذف دیدگاه ${removed.authorName}`);
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+const ALLOWED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const ALLOWED_PDF_MIMES = new Set(["application/pdf"]);
+
+app.post(
+  "/api/admin/upload",
+  express.json({ limit: "18mb" }),
+  requireAuth,
+  requireRoles("super_admin", "editor", "store_manager"),
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      if (!isSupabaseStorageAvailable()) {
+        return res.status(503).json({
+          error: "برای آپلود مستقیم فایل باید متغیرهای Supabase Storage روی سرور فعال باشند.",
+        });
+      }
+      const filename = String(req.body?.filename ?? "file").trim();
+      const mimeType = String(req.body?.mimeType ?? "").trim().toLowerCase();
+      const folder = req.body?.folder === "pdfs" ? "pdfs" : "images";
+      const dataBase64Raw = String(req.body?.dataBase64 ?? "").trim();
+
+      if (!dataBase64Raw) {
+        return res.status(400).json({ error: "محتوای فایل ارسال نشده است." });
+      }
+      if (folder === "images" && !ALLOWED_IMAGE_MIMES.has(mimeType)) {
+        return res.status(400).json({ error: "فرمت تصویر باید PNG، JPG، WebP یا GIF باشد." });
+      }
+      if (folder === "pdfs" && !ALLOWED_PDF_MIMES.has(mimeType)) {
+        return res.status(400).json({ error: "فقط فایل با فرمت PDF مجاز است." });
+      }
+
+      const cleanedB64 = dataBase64Raw.includes(",") ? dataBase64Raw.split(",").pop() || "" : dataBase64Raw;
+      const buffer = Buffer.from(cleanedB64, "base64");
+      const maxBytes = folder === "pdfs" ? 12 * 1024 * 1024 : 5 * 1024 * 1024;
+      if (buffer.length === 0 || buffer.length > maxBytes) {
+        return res.status(400).json({
+          error: folder === "pdfs" ? "حجم فایل PDF باید کمتر از ۱۲ مگابایت باشد." : "حجم تصویر باید کمتر از ۵ مگابایت باشد.",
+        });
+      }
+      if (folder === "pdfs" && buffer.subarray(0, 4).toString("ascii") !== "%PDF") {
+        return res.status(400).json({ error: "فایل انتخاب‌شده یک PDF معتبر نیست." });
+      }
+
+      const uploaded = await uploadMediaFile({ buffer, filename, mimeType, folder });
+      await audit(req.admin!, "upload_media", uploaded.path, `آپلود فایل (${folder}) به Supabase Storage`);
+      return res.status(201).json({
+        url: uploaded.url,
+        path: uploaded.path,
+        mimeType,
+        size: buffer.length,
+      });
+    } catch (err) {
+      return res.status(500).json({ error: errorMessage(err) });
+    }
+  }
+);
 
 // ==================== SERVER START ====================
 

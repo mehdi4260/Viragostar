@@ -2,12 +2,16 @@ import { useCallback, useEffect, useState } from "react";
 import { INITIAL_ARTICLES } from "./data/articles";
 import { PRODUCTS as INITIAL_PRODUCTS } from "./data/products";
 import type { Article, CartItem, CategoryId, OrderRecord, Product, RouteView, SiteSettings } from "./types";
+import { ALL_CATEGORIES, CATEGORY_LABELS } from "./utils/format";
+import { applySeo } from "./utils/seo";
 import { Header } from "./components/Header";
 import { Footer } from "./components/Footer";
 import { HomeView } from "./components/HomeView";
 import { CategoryView } from "./components/CategoryView";
 import { ArticleReaderView } from "./components/ArticleReaderView";
 import { StoreView } from "./components/StoreView";
+import { BookmarksView } from "./components/BookmarksView";
+import { OrderTrackingView } from "./components/OrderTrackingView";
 import { CartDrawer } from "./components/CartDrawer";
 import { CheckoutModal } from "./components/CheckoutModal";
 import { AdminPanelView } from "./components/AdminPanelView";
@@ -28,11 +32,72 @@ function readJsonStorage<T>(key: string, fallback: T): T {
   }
 }
 
+interface ParsedLocation {
+  route: RouteView;
+  category: "all" | CategoryId;
+  articleId: string | null;
+}
+
+function parseLocationPath(pathname: string): ParsedLocation {
+  const clean = pathname.replace(/\/+$/, "") || "/";
+  if (clean === "/admin") {
+    return { route: "admin", category: "all", articleId: null };
+  }
+  if (clean === "/store") {
+    return { route: "store", category: "all", articleId: null };
+  }
+  if (clean === "/saved") {
+    return { route: "saved", category: "all", articleId: null };
+  }
+  if (clean === "/track") {
+    return { route: "track", category: "all", articleId: null };
+  }
+  if (clean.startsWith("/category/")) {
+    const raw = decodeURIComponent(clean.slice("/category/".length));
+    if (raw === "all" || ALL_CATEGORIES.includes(raw as CategoryId)) {
+      return { route: "category", category: raw as "all" | CategoryId, articleId: null };
+    }
+    return { route: "category", category: "all", articleId: null };
+  }
+  if (clean.startsWith("/article/")) {
+    const id = decodeURIComponent(clean.slice("/article/".length));
+    if (id) {
+      return { route: "article", category: "all", articleId: id };
+    }
+  }
+  return { route: "home", category: "all", articleId: null };
+}
+
+function buildLocationPath(route: RouteView, category: "all" | CategoryId, articleId: string | null): string {
+  switch (route) {
+    case "admin":
+      return "/admin";
+    case "store":
+      return "/store";
+    case "saved":
+      return "/saved";
+    case "track":
+      return "/track";
+    case "category":
+      return `/category/${encodeURIComponent(category)}`;
+    case "article":
+      return articleId ? `/article/${encodeURIComponent(articleId)}` : "/";
+    case "home":
+    default:
+      return "/";
+  }
+}
+
 export default function App() {
-  const [route, setRoute] = useState<RouteView>("home");
+  const initialLoc =
+    typeof window !== "undefined"
+      ? parseLocationPath(window.location.pathname)
+      : { route: "home" as RouteView, category: "all" as const, articleId: null };
+
+  const [route, setRoute] = useState<RouteView>(initialLoc.route);
   const [previousRoute, setPreviousRoute] = useState<RouteView>("home");
-  const [selectedCategory, setSelectedCategory] = useState<"all" | CategoryId>("all");
-  const [activeArticleId, setActiveArticleId] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<"all" | CategoryId>(initialLoc.category);
+  const [activeArticleId, setActiveArticleId] = useState<string | null>(initialLoc.articleId);
   const [searchQuery, setSearchQuery] = useState("");
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -62,6 +127,32 @@ export default function App() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  const pushPath = useCallback(
+    (nextRoute: RouteView, nextCategory: "all" | CategoryId, nextArticleId: string | null) => {
+      try {
+        const target = buildLocationPath(nextRoute, nextCategory, nextArticleId);
+        if (window.location.pathname !== target) {
+          window.history.pushState({}, "", target);
+        }
+      } catch {
+        // Ignore History API errors inside restricted contexts
+      }
+    },
+    []
+  );
+
+  // Sync browser Back/Forward buttons
+  useEffect(() => {
+    const handlePopState = () => {
+      const parsed = parseLocationPath(window.location.pathname);
+      setRoute(parsed.route);
+      setSelectedCategory(parsed.category);
+      setActiveArticleId(parsed.articleId);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
 
   const fetchBootstrap = useCallback(async () => {
     try {
@@ -113,6 +204,112 @@ export default function App() {
     }
   }, [bookmarks]);
 
+  const activeArticle =
+    articles.find((a) => a.id === activeArticleId) ?? articles[0];
+
+  // Dynamic SEO, OpenGraph, Twitter Cards & Schema.org JSON-LD per route
+  useEffect(() => {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const siteName = settings?.siteTitle || "نشریه ویراگستر";
+
+    if (route === "article" && activeArticle) {
+      applySeo({
+        title: `${activeArticle.title} | ${siteName}`,
+        description: activeArticle.summary || activeArticle.subtitle,
+        path: `/article/${encodeURIComponent(activeArticle.id)}`,
+        image: activeArticle.image || "/assets/aistudio/ViraGostar_Logo_618e4b9b.png",
+        type: "article",
+        jsonLd: {
+          "@context": "https://schema.org",
+          "@type": "NewsArticle",
+          headline: activeArticle.title,
+          description: activeArticle.summary || activeArticle.subtitle,
+          author: { "@type": "Person", name: activeArticle.author },
+          publisher: {
+            "@type": "Organization",
+            name: siteName,
+            logo: {
+              "@type": "ImageObject",
+              url: `${origin}/assets/aistudio/ViraGostar_Logo_618e4b9b.png`,
+            },
+          },
+          image: activeArticle.image ? [activeArticle.image] : undefined,
+          mainEntityOfPage: `${origin}/article/${encodeURIComponent(activeArticle.id)}`,
+          articleSection: CATEGORY_LABELS[activeArticle.category],
+        },
+      });
+      return;
+    }
+
+    if (route === "category") {
+      const catLabel =
+        selectedCategory === "all" ? "همه مطالب" : CATEGORY_LABELS[selectedCategory];
+      applySeo({
+        title: `${catLabel} | ${siteName}`,
+        description: `آخرین مقالات، گزارش‌ها و تحلیل‌های تخصصی در بخش ${catLabel} در ${siteName}.`,
+        path: `/category/${encodeURIComponent(selectedCategory)}`,
+      });
+      return;
+    }
+
+    if (route === "store") {
+      applySeo({
+        title: `فروشگاه کتاب | ${siteName}`,
+        description: `خرید آنلاین کتاب‌های منتخب فناوری، هوش مصنوعی، دیتاسنتر و مدیریت از فروشگاه ${siteName}.`,
+        path: "/store",
+        jsonLd: {
+          "@context": "https://schema.org",
+          "@type": "Store",
+          name: `فروشگاه کتاب ${siteName}`,
+          url: `${origin}/store`,
+        },
+      });
+      return;
+    }
+
+    if (route === "saved") {
+      applySeo({
+        title: `مطالب نشان‌شده من | ${siteName}`,
+        description: `فهرست مقالاتی که برای مطالعه بعدی در ${siteName} ذخیره کرده‌اید.`,
+        path: "/saved",
+      });
+      return;
+    }
+
+    if (route === "track") {
+      applySeo({
+        title: `پیگیری سفارش | ${siteName}`,
+        description: `استعلام زنده وضعیت پردازش و ارسال سفارش‌های فروشگاه کتاب ${siteName}.`,
+        path: "/track",
+      });
+      return;
+    }
+
+    if (route === "admin") {
+      applySeo({
+        title: `پنل مدیریت | ${siteName}`,
+        description: `کنترل‌پنل مدیریت محتوا و فروشگاه ${siteName}.`,
+        path: "/admin",
+      });
+      return;
+    }
+
+    applySeo({
+      title: `${siteName} | فناوری اطلاعات، دیتاسنتر، هوش مصنوعی و فروشگاه کتاب`,
+      description:
+        settings?.tagline ||
+        "نشریه تخصصی فناوری اطلاعات، دیتاسنتر و شبکه، هوش مصنوعی، مدیریت کسب‌وکار و توسعه فردی به همراه فروشگاه کتاب‌های منتخب.",
+      path: "/",
+      jsonLd: {
+        "@context": "https://schema.org",
+        "@type": "NewsMediaOrganization",
+        name: siteName,
+        url: `${origin}/`,
+        logo: `${origin}/assets/aistudio/ViraGostar_Logo_618e4b9b.png`,
+      },
+    });
+  }, [route, selectedCategory, activeArticle, settings]);
+
   const showToast = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
@@ -121,16 +318,19 @@ export default function App() {
   };
 
   const navigate = (next: RouteView) => {
+    const nextCat = next === "category" ? "all" : selectedCategory;
     if (next === "category") {
       setSelectedCategory("all");
     }
     setRoute(next);
+    pushPath(next, nextCat, next === "article" ? activeArticleId : null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const handleOpenCategory = (cat: CategoryId) => {
     setSelectedCategory(cat);
     setRoute("category");
+    pushPath("category", cat, null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -138,6 +338,7 @@ export default function App() {
     if (route !== "article") setPreviousRoute(route);
     setActiveArticleId(article.id);
     setRoute("article");
+    pushPath("article", selectedCategory, article.id);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -199,8 +400,6 @@ export default function App() {
     );
   }
 
-  const activeArticle =
-    articles.find((a) => a.id === activeArticleId) ?? articles[0];
   const relatedArticles = articles.filter((a) => a.id !== activeArticle?.id);
   const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
 
@@ -218,6 +417,7 @@ export default function App() {
         onNavigate={navigate}
         onOpenCategory={handleOpenCategory}
         cartCount={cartCount}
+        bookmarkCount={bookmarks.length}
         onOpenCart={() => setCartOpen(true)}
       />
 
@@ -236,6 +436,8 @@ export default function App() {
             onSelectProduct={(product) => {
               setSelectedProduct(product);
               setRoute("store");
+              pushPath("store", selectedCategory, null);
+              window.scrollTo({ top: 0, behavior: "smooth" });
             }}
             onAddToCart={(product) => handleAddToCart(product, 1)}
           />
@@ -268,6 +470,20 @@ export default function App() {
             onAddToCart={handleAddToCart}
             orders={orders}
           />
+        )}
+
+        {route === "saved" && (
+          <BookmarksView
+            articles={articles}
+            bookmarkedIds={bookmarks}
+            onOpenArticle={handleOpenArticle}
+            onToggleBookmark={handleToggleBookmark}
+            onGoHome={() => navigate("home")}
+          />
+        )}
+
+        {route === "track" && (
+          <OrderTrackingView recentOrders={orders} />
         )}
       </main>
 

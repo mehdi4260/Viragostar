@@ -6,8 +6,10 @@ import type {
   AdminRole,
   Article,
   ArticleBlock,
+  ArticleComment,
   AuditEntry,
   CategoryId,
+  CommentStatus,
   DiscountCode,
   NewsletterSubscriber,
   OrderRecord,
@@ -93,6 +95,7 @@ function mapArticleRow(row: Record<string, unknown>): Article {
     readTime: String(row.read_time ?? "۵ دقیقه"),
     image: row.image ? String(row.image) : undefined,
     imageCaption: row.image_caption ? String(row.image_caption) : undefined,
+    pdfUrl: row.pdf_url ? String(row.pdf_url) : undefined,
     accentTone: row.accent_tone ? String(row.accent_tone) : "teal",
     featured: Boolean(row.featured),
     status: row.status === "draft" ? "draft" : "published",
@@ -409,6 +412,7 @@ export async function createArticleRecord(article: Article): Promise<Article> {
         read_time: article.readTime,
         image: article.image ?? null,
         image_caption: article.imageCaption ?? null,
+        pdf_url: article.pdfUrl ?? null,
         accent_tone: article.accentTone ?? "teal",
         featured: Boolean(article.featured),
         status: article.status ?? "published",
@@ -438,6 +442,7 @@ export async function updateArticleRecord(id: string, article: Partial<Article>)
     if (article.readTime !== undefined) patch.read_time = article.readTime;
     if (article.image !== undefined) patch.image = article.image || null;
     if (article.imageCaption !== undefined) patch.image_caption = article.imageCaption || null;
+    if (article.pdfUrl !== undefined) patch.pdf_url = article.pdfUrl || null;
     if (article.accentTone !== undefined) patch.accent_tone = article.accentTone;
     if (article.featured !== undefined) patch.featured = article.featured;
     if (article.status !== undefined) patch.status = article.status;
@@ -1009,5 +1014,154 @@ export async function listAuditEntries(limit = 250): Promise<AuditEntry[]> {
     return (data ?? []).map(mapAuditRow);
   } catch (err) {
     wrapError("listAuditEntries", err);
+  }
+}
+
+// ==================== COMMENTS ====================
+
+function mapCommentRow(row: Record<string, unknown>, includeEmail = false): ArticleComment {
+  const statusRaw = String(row.status ?? "pending");
+  return {
+    id: String(row.id),
+    articleId: String(row.article_id),
+    authorName: String(row.author_name ?? ""),
+    ...(includeEmail ? { authorEmail: String(row.author_email ?? "") } : {}),
+    body: String(row.body ?? ""),
+    status: (statusRaw === "approved" || statusRaw === "rejected" ? statusRaw : "pending") as CommentStatus,
+    createdAt: row.created_at ? String(row.created_at) : new Date().toISOString(),
+  };
+}
+
+export async function listApprovedCommentsByArticle(articleId: string): Promise<ArticleComment[]> {
+  try {
+    await ensureSeeded();
+    const { data, error } = await getClient()
+      .from("comments")
+      .select("*")
+      .eq("article_id", articleId)
+      .eq("status", "approved")
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+    return (data ?? []).map((r) => mapCommentRow(r, false));
+  } catch (err) {
+    wrapError("listApprovedCommentsByArticle", err);
+  }
+}
+
+export async function listAllComments(): Promise<ArticleComment[]> {
+  try {
+    await ensureSeeded();
+    const { data, error } = await getClient()
+      .from("comments")
+      .select("*")
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+    return (data ?? []).map((r) => mapCommentRow(r, true));
+  } catch (err) {
+    wrapError("listAllComments", err);
+  }
+}
+
+export async function createCommentRecord(input: {
+  articleId: string;
+  authorName: string;
+  authorEmail: string;
+  body: string;
+}): Promise<ArticleComment> {
+  try {
+    await ensureSeeded();
+    const { data, error } = await getClient()
+      .from("comments")
+      .insert({
+        id: `cmt-${crypto.randomBytes(5).toString("hex")}`,
+        article_id: input.articleId,
+        author_name: input.authorName,
+        author_email: input.authorEmail,
+        body: input.body,
+        status: "pending",
+      })
+      .select()
+      .single();
+    if (error) throw error;
+    return mapCommentRow(data, false);
+  } catch (err) {
+    wrapError("createComment", err);
+  }
+}
+
+export async function updateCommentStatus(id: string, status: CommentStatus): Promise<ArticleComment | null> {
+  try {
+    await ensureSeeded();
+    const { data, error } = await getClient()
+      .from("comments")
+      .update({ status })
+      .eq("id", id)
+      .select()
+      .maybeSingle();
+    if (error) throw error;
+    return data ? mapCommentRow(data, true) : null;
+  } catch (err) {
+    wrapError("updateCommentStatus", err);
+  }
+}
+
+export async function deleteCommentRecord(id: string): Promise<ArticleComment | null> {
+  try {
+    await ensureSeeded();
+    const { data, error } = await getClient()
+      .from("comments")
+      .delete()
+      .eq("id", id)
+      .select()
+      .maybeSingle();
+    if (error) throw error;
+    return data ? mapCommentRow(data, true) : null;
+  } catch (err) {
+    wrapError("deleteComment", err);
+  }
+}
+
+// ==================== SUPABASE STORAGE ====================
+
+const STORAGE_BUCKET = "viragostar-media";
+
+export async function uploadMediaToSupabase(input: {
+  buffer: Buffer;
+  filename: string;
+  mimeType: string;
+  folder: "images" | "pdfs";
+}): Promise<{ url: string; path: string }> {
+  try {
+    const sb = getClient();
+    const { data: buckets } = await sb.storage.listBuckets();
+    if (!buckets?.some((b) => b.id === STORAGE_BUCKET || b.name === STORAGE_BUCKET)) {
+      await sb.storage.createBucket(STORAGE_BUCKET, {
+        public: true,
+        fileSizeLimit: 15 * 1024 * 1024,
+      });
+    }
+
+    const safeExt = input.filename
+      .toLowerCase()
+      .replace(/[^a-z0-9.]/g, "")
+      .split(".")
+      .pop()
+      ?.slice(0, 8);
+    const defaultExt = input.folder === "pdfs" ? "pdf" : "png";
+    const ext = safeExt && safeExt.length >= 2 ? safeExt : defaultExt;
+    const objectPath = `${input.folder}/${Date.now()}-${crypto.randomBytes(5).toString("hex")}.${ext}`;
+
+    const { error: uploadError } = await sb.storage
+      .from(STORAGE_BUCKET)
+      .upload(objectPath, input.buffer, {
+        contentType: input.mimeType,
+        upsert: false,
+      });
+    if (uploadError) throw uploadError;
+
+    const { data: pubData } = sb.storage.from(STORAGE_BUCKET).getPublicUrl(objectPath);
+    return { url: pubData.publicUrl, path: objectPath };
+  } catch (err) {
+    wrapError("uploadMedia", err);
   }
 }

@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS public.articles (
   read_time text NOT NULL DEFAULT '۵ دقیقه',
   image text,
   image_caption text,
+  pdf_url text,
   accent_tone text DEFAULT 'teal',
   featured boolean NOT NULL DEFAULT false,
   status text NOT NULL DEFAULT 'published',
@@ -32,6 +33,9 @@ CREATE TABLE IF NOT EXISTS public.articles (
   content jsonb NOT NULL DEFAULT '[]'::jsonb,
   updated_at timestamp NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.articles
+  ADD COLUMN IF NOT EXISTS pdf_url text;
 
 CREATE TABLE IF NOT EXISTS public.products (
   id text PRIMARY KEY,
@@ -175,6 +179,28 @@ VALUES
   ('VIRA10', 0.1, true, 'تخفیف ۱۰ درصدی خوانندگان ویراگستر', 0),
   ('KETAB15', 0.15, true, 'تخفیف ۱۵ درصدی خرید کتاب', 0)
 ON CONFLICT (code) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.comments (
+  id text PRIMARY KEY,
+  article_id text NOT NULL,
+  author_name text NOT NULL,
+  author_email text NOT NULL DEFAULT '',
+  body text NOT NULL,
+  status text NOT NULL DEFAULT 'pending',
+  created_at timestamp NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.comments ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public can read approved comments" ON public.comments;
+CREATE POLICY "Public can read approved comments"
+  ON public.comments FOR SELECT
+  USING (status = 'approved');
+
+-- Create public storage bucket for images and quarterly PDF files
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('viragostar-media', 'viragostar-media', true)
+ON CONFLICT (id) DO NOTHING;
 
 -- Refresh PostgREST schema cache immediately
 NOTIFY pgrst, 'reload schema';

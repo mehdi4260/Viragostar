@@ -1,9 +1,10 @@
 import crypto from "crypto";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, and, sql } from "drizzle-orm";
 import { db } from "./index.ts";
 import {
   articles,
   auditLogs,
+  comments,
   discountCodes,
   newsletterSubscribers,
   orders,
@@ -17,8 +18,10 @@ import type {
   AdminRole,
   AdminUserPublic,
   Article,
+  ArticleComment,
   AuditEntry,
   CategoryId,
+  CommentStatus,
   DiscountCode,
   NewsletterSubscriber,
   OrderRecord,
@@ -166,6 +169,7 @@ function mapArticle(row: typeof articles.$inferSelect): Article {
     readTime: row.readTime,
     image: row.image ?? undefined,
     imageCaption: row.imageCaption ?? undefined,
+    pdfUrl: row.pdfUrl ?? undefined,
     accentTone: row.accentTone ?? "teal",
     featured: row.featured,
     status: row.status === "draft" ? "draft" : "published",
@@ -347,6 +351,7 @@ export async function createArticleRecord(article: Article): Promise<Article> {
         readTime: article.readTime,
         image: article.image ?? null,
         imageCaption: article.imageCaption ?? null,
+        pdfUrl: article.pdfUrl ?? null,
         accentTone: article.accentTone ?? "teal",
         featured: Boolean(article.featured),
         status: article.status ?? "published",
@@ -376,6 +381,7 @@ export async function updateArticleRecord(id: string, article: Partial<Article>)
         ...(article.readTime !== undefined ? { readTime: article.readTime } : {}),
         ...(article.image !== undefined ? { image: article.image || null } : {}),
         ...(article.imageCaption !== undefined ? { imageCaption: article.imageCaption || null } : {}),
+        ...(article.pdfUrl !== undefined ? { pdfUrl: article.pdfUrl || null } : {}),
         ...(article.accentTone !== undefined ? { accentTone: article.accentTone } : {}),
         ...(article.featured !== undefined ? { featured: article.featured } : {}),
         ...(article.status !== undefined ? { status: article.status } : {}),
@@ -897,5 +903,88 @@ export async function listAuditEntries(limit = 250): Promise<AuditEntry[]> {
     return rows.map(mapAudit);
   } catch (err) {
     wrapDbError("listAuditEntries", err);
+  }
+}
+
+// ==================== COMMENTS ====================
+
+function mapComment(row: typeof comments.$inferSelect, includeEmail = false): ArticleComment {
+  return {
+    id: row.id,
+    articleId: row.articleId,
+    authorName: row.authorName,
+    ...(includeEmail ? { authorEmail: row.authorEmail } : {}),
+    body: row.body,
+    status: (row.status === "approved" || row.status === "rejected" ? row.status : "pending") as CommentStatus,
+    createdAt: row.createdAt ? row.createdAt.toISOString() : new Date().toISOString(),
+  };
+}
+
+export async function listApprovedCommentsByArticle(articleId: string): Promise<ArticleComment[]> {
+  try {
+    await ensureSeeded();
+    const rows = await db
+      .select()
+      .from(comments)
+      .where(and(eq(comments.articleId, articleId), eq(comments.status, "approved")))
+      .orderBy(desc(comments.createdAt));
+    return rows.map((r) => mapComment(r, false));
+  } catch (err) {
+    wrapDbError("listApprovedCommentsByArticle", err);
+  }
+}
+
+export async function listAllComments(): Promise<ArticleComment[]> {
+  try {
+    await ensureSeeded();
+    const rows = await db.select().from(comments).orderBy(desc(comments.createdAt));
+    return rows.map((r) => mapComment(r, true));
+  } catch (err) {
+    wrapDbError("listAllComments", err);
+  }
+}
+
+export async function createCommentRecord(input: {
+  articleId: string;
+  authorName: string;
+  authorEmail: string;
+  body: string;
+}): Promise<ArticleComment> {
+  try {
+    await ensureSeeded();
+    const rows = await db
+      .insert(comments)
+      .values({
+        id: `cmt-${crypto.randomBytes(5).toString("hex")}`,
+        articleId: input.articleId,
+        authorName: input.authorName,
+        authorEmail: input.authorEmail,
+        body: input.body,
+        status: "pending",
+      })
+      .returning();
+    return mapComment(rows[0], false);
+  } catch (err) {
+    wrapDbError("createComment", err);
+  }
+}
+
+export async function updateCommentStatus(id: string, status: CommentStatus): Promise<ArticleComment | null> {
+  try {
+    await ensureSeeded();
+    const rows = await db.update(comments).set({ status }).where(eq(comments.id, id)).returning();
+    return rows.length ? mapComment(rows[0], true) : null;
+  } catch (err) {
+    wrapDbError("updateCommentStatus", err);
+  }
+}
+
+export async function deleteCommentRecord(id: string): Promise<ArticleComment | null> {
+  try {
+    await ensureSeeded();
+    const rows = await db.delete(comments).where(eq(comments.id, id)).returning();
+    return rows.length ? mapComment(rows[0], true) : null;
+  } catch (err) {
+    wrapDbError("deleteComment", err);
   }
 }

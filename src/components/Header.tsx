@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Menu, X } from "lucide-react";
+import { Bookmark, Menu, PackageSearch, X } from "lucide-react";
 import type { CategoryId, RouteView } from "../types";
 import { ALL_CATEGORIES, CATEGORY_LABELS, toPersianDigits } from "../utils/format";
 
@@ -9,6 +9,7 @@ interface HeaderProps {
   onNavigate: (route: RouteView) => void;
   onOpenCategory: (category: CategoryId) => void;
   cartCount: number;
+  bookmarkCount?: number;
   onOpenCart: () => void;
 }
 
@@ -23,6 +24,7 @@ export function Header({
   onNavigate,
   onOpenCategory,
   cartCount,
+  bookmarkCount = 0,
   onOpenCart,
 }: HeaderProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -94,7 +96,41 @@ export function Header({
           })}
         </nav>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleNav("track")}
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              activeRoute === "track"
+                ? "bg-[#2DBDB6]/15 text-[#14827C] dark:text-[#3BD1C9]"
+                : "text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+            }`}
+            title="پیگیری سفارش"
+            aria-label="پیگیری سفارش"
+          >
+            <PackageSearch className="w-4 h-4" />
+            <span className="hidden lg:inline">پیگیری سفارش</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleNav("saved")}
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              activeRoute === "saved"
+                ? "bg-[#B1005D]/10 text-[#B1005D] dark:bg-[#2DBDB6]/15 dark:text-[#3BD1C9]"
+                : "text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+            }`}
+            title="مطالب نشان‌شده"
+            aria-label="مطالب نشان‌شده"
+          >
+            <Bookmark className="w-4 h-4" />
+            {bookmarkCount > 0 && (
+              <span className="text-[11px] font-bold tabular-nums text-[#B1005D] dark:text-[#3BD1C9]">
+                {toPersianDigits(bookmarkCount)}
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={onOpenCart}
@@ -171,6 +207,35 @@ export function Header({
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => handleNav("saved")}
+              className={`text-right px-3 py-2.5 rounded-md text-sm font-bold transition-colors cursor-pointer flex items-center justify-between ${
+                activeRoute === "saved"
+                  ? "bg-[#B1005D]/10 text-[#B1005D] dark:bg-[#2DBDB6]/15 dark:text-[#3BD1C9]"
+                  : "text-neutral-800 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Bookmark className="w-4 h-4" />
+                مطالب نشان‌شده
+              </span>
+              {bookmarkCount > 0 && (
+                <span className="text-xs tabular-nums">{toPersianDigits(bookmarkCount)}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNav("track")}
+              className={`text-right px-3 py-2.5 rounded-md text-sm font-bold transition-colors cursor-pointer flex items-center gap-2 ${
+                activeRoute === "track"
+                  ? "bg-[#B1005D]/10 text-[#B1005D] dark:bg-[#2DBDB6]/15 dark:text-[#3BD1C9]"
+                  : "text-neutral-800 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              }`}
+            >
+              <PackageSearch className="w-4 h-4" />
+              پیگیری سفارش
+            </button>
           </div>
 
           <div className="border-t border-neutral-200 dark:border-neutral-800 pt-3 flex flex-col gap-0.5">

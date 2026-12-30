@@ -5,12 +5,16 @@ import {
   ArrowRight,
   BookOpen,
   Check,
+  CheckCircle2,
   Copy,
+  FileDown,
   FileText,
   LayoutDashboard,
+  Loader2,
   Lock,
   LogOut,
   Mail,
+  MessageSquare,
   Pencil,
   Plus,
   Search,
@@ -19,8 +23,10 @@ import {
   ShoppingBag,
   Tag,
   Trash2,
+  Upload,
   Users,
   X,
+  XCircle,
 } from "lucide-react";
 import { signInWithGoogle, logOut } from "../lib/firebase";
 import type {
@@ -28,8 +34,10 @@ import type {
   AdminUserPublic,
   Article,
   ArticleBlock,
+  ArticleComment,
   AuditEntry,
   CategoryId,
+  CommentStatus,
   DiscountCode,
   NewsletterSubscriber,
   OrderRecord,
@@ -48,6 +56,7 @@ interface AdminPanelViewProps {
 type AdminTab =
   | "dashboard"
   | "articles"
+  | "comments"
   | "products"
   | "orders"
   | "discounts"
@@ -75,6 +84,7 @@ interface OverviewPayload {
     newsletterCount: number;
     activeDiscounts: number;
     adminUsersCount: number;
+    pendingComments?: number;
   };
   categoryBreakdown: Record<string, number>;
   recentOrders: OrderRecord[];
@@ -133,6 +143,9 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
   const [users, setUsers] = useState<AdminUserPublic[]>([]);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
   const [auditEntries, setAuditEntries] = useState<AuditEntry[]>([]);
+  const [comments, setComments] = useState<ArticleComment[]>([]);
+  const [commentStatusFilter, setCommentStatusFilter] = useState<"all" | CommentStatus>("all");
+  const [uploadingField, setUploadingField] = useState<"article-image" | "article-pdf" | "product-image" | null>(null);
 
   // Filters
   const [articleSearch, setArticleSearch] = useState("");
@@ -156,6 +169,7 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
     readTime: "۵ دقیقه",
     image: "",
     imageCaption: "",
+    pdfUrl: "",
     accentTone: "teal",
     featured: false,
     status: "published" as "published" | "draft",
@@ -278,6 +292,9 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
         } else if (tab === "articles" && (role === "super_admin" || role === "editor")) {
           const data = await apiFetch("/api/admin/articles");
           setArticles(data.articles || []);
+        } else if (tab === "comments" && (role === "super_admin" || role === "editor")) {
+          const data = await apiFetch("/api/admin/comments");
+          setComments(data.comments || []);
         } else if (tab === "products" && (role === "super_admin" || role === "store_manager")) {
           const data = await apiFetch("/api/admin/products");
           setProducts(data.products || []);
@@ -431,6 +448,7 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
       readTime: "۵ دقیقه",
       image: "",
       imageCaption: "",
+      pdfUrl: "",
       accentTone: "teal",
       featured: false,
       status: "published",
@@ -456,6 +474,7 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
       readTime: art.readTime,
       image: art.image || "",
       imageCaption: art.imageCaption || "",
+      pdfUrl: art.pdfUrl || "",
       accentTone: art.accentTone || "teal",
       featured: Boolean(art.featured),
       status: art.status === "draft" ? "draft" : "published",
@@ -490,6 +509,7 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
       readTime: artForm.readTime.trim(),
       image: artForm.image.trim(),
       imageCaption: artForm.imageCaption.trim(),
+      pdfUrl: artForm.pdfUrl.trim(),
       accentTone: artForm.accentTone,
       featured: artForm.featured,
       status: artForm.status,
@@ -531,6 +551,76 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
       onDataChanged();
     } catch (err) {
       setPanelError(err instanceof Error ? err.message : "حذف مطلب با خطا مواجه شد.");
+    }
+  };
+
+  // ---- Media Upload (Supabase Storage) ----
+  const uploadFileToServer = async (file: File, folder: "images" | "pdfs", fieldKey: "article-image" | "article-pdf" | "product-image") => {
+    setUploadingField(fieldKey);
+    setPanelError("");
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("خواندن فایل انتخاب‌شده ناموفق بود."));
+        reader.readAsDataURL(file);
+      });
+      const data = await apiFetch("/api/admin/upload", {
+        method: "POST",
+        body: JSON.stringify({
+          filename: file.name,
+          mimeType: file.type || (folder === "pdfs" ? "application/pdf" : "image/jpeg"),
+          folder,
+          dataBase64: dataUrl,
+        }),
+      });
+      if (fieldKey === "article-image") {
+        setArtForm((prev) => ({ ...prev, image: data.url }));
+      } else if (fieldKey === "article-pdf") {
+        setArtForm((prev) => ({ ...prev, pdfUrl: data.url }));
+      } else {
+        setPrdForm((prev) => ({ ...prev, image: data.url }));
+      }
+      flashNotice("فایل با موفقیت در فضای ذخیره‌سازی آپلود شد.");
+    } catch (err) {
+      setPanelError(err instanceof Error ? err.message : "آپلود فایل با خطا مواجه شد.");
+    } finally {
+      setUploadingField(null);
+    }
+  };
+
+  // ---- Comment moderation handlers ----
+  const handleModerateComment = async (id: string, status: CommentStatus) => {
+    try {
+      await apiFetch(`/api/admin/comments/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      flashNotice(
+        status === "approved"
+          ? "دیدگاه تأیید و در سایت منتشر شد."
+          : status === "rejected"
+          ? "دیدگاه رد شد."
+          : "وضعیت دیدگاه به حالت انتظار تغییر کرد."
+      );
+      await loadTabData("comments", currentUser!.role);
+      if (overview) {
+        const ov = await apiFetch("/api/admin/overview").catch(() => null);
+        if (ov) setOverview(ov);
+      }
+    } catch (err) {
+      setPanelError(err instanceof Error ? err.message : "تغییر وضعیت دیدگاه با خطا مواجه شد.");
+    }
+  };
+
+  const handleDeleteComment = async (id: string) => {
+    try {
+      await apiFetch(`/api/admin/comments/${encodeURIComponent(id)}`, { method: "DELETE" });
+      setConfirmDeleteKey(null);
+      flashNotice("دیدگاه حذف شد.");
+      await loadTabData("comments", currentUser!.role);
+    } catch (err) {
+      setPanelError(err instanceof Error ? err.message : "حذف دیدگاه با خطا مواجه شد.");
     }
   };
 
@@ -1001,9 +1091,16 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
 
   // ==================== AUTHORIZED PANEL ====================
   const role = currentUser.role;
-  const allNavItems: Array<{ id: AdminTab; label: string; icon: typeof LayoutDashboard; allowed: AdminRole[] }> = [
+  const allNavItems: Array<{ id: AdminTab; label: string; icon: typeof LayoutDashboard; allowed: AdminRole[]; badge?: number }> = [
     { id: "dashboard", label: "داشبورد", icon: LayoutDashboard, allowed: ["super_admin", "editor", "store_manager"] },
     { id: "articles", label: "مدیریت مطالب", icon: FileText, allowed: ["super_admin", "editor"] },
+    {
+      id: "comments",
+      label: "دیدگاه‌ها",
+      icon: MessageSquare,
+      allowed: ["super_admin", "editor"],
+      badge: overview?.metrics.pendingComments || 0,
+    },
     { id: "products", label: "مدیریت فروشگاه", icon: BookOpen, allowed: ["super_admin", "store_manager"] },
     { id: "orders", label: "سفارش‌ها", icon: ShoppingBag, allowed: ["super_admin", "store_manager"] },
     { id: "discounts", label: "کدهای تخفیف", icon: Tag, allowed: ["super_admin", "store_manager"] },
@@ -1071,7 +1168,12 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="flex-1 text-right">{item.label}</span>
+                {typeof item.badge === "number" && item.badge > 0 && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-[#2DBDB6] text-[#090C0E] tabular-nums">
+                    {toPersianDigits(item.badge)}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -1167,6 +1269,9 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
                 </p>
                 <p className="mt-1 text-[11px] text-neutral-500">
                   {toPersianDigits(overview.metrics.newsletterCount)} مشترک · {toPersianDigits(overview.metrics.lowStockProducts)} کم‌موجود
+                  {typeof overview.metrics.pendingComments === "number" && overview.metrics.pendingComments > 0
+                    ? ` · ${toPersianDigits(overview.metrics.pendingComments)} دیدگاه منتظر`
+                    : ""}
                 </p>
               </div>
             </div>
@@ -1827,6 +1932,143 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
           </form>
         )}
 
+        {/* ==================== COMMENTS MODERATION ==================== */}
+        {activeTab === "comments" && (
+          <div className="space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h1 className="text-2xl font-extrabold">مدیریت دیدگاه‌های خوانندگان</h1>
+                <p className="text-xs text-neutral-500 mt-1">
+                  بررسی، تأیید انتشار، رد یا حذف دیدگاه‌های ثبت‌شده در پای مقالات
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-xs">
+                {(
+                  [
+                    { id: "all", label: "همه" },
+                    { id: "pending", label: "در انتظار تأیید" },
+                    { id: "approved", label: "تأییدشده" },
+                    { id: "rejected", label: "ردشده" },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setCommentStatusFilter(f.id)}
+                    className={`px-3 py-1.5 rounded-lg font-semibold border cursor-pointer transition-colors ${
+                      commentStatusFilter === f.id
+                        ? "bg-[#B1005D] border-[#B1005D] text-white"
+                        : "bg-white dark:bg-[#12161B] border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-300"
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              {comments.filter((c) =>
+                commentStatusFilter === "all" ? true : c.status === commentStatusFilter
+              ).length === 0 ? (
+                <div className="bg-white dark:bg-[#12161B] border border-neutral-200 dark:border-neutral-800 rounded-xl p-10 text-center text-xs text-neutral-500">
+                  دیدگاهی با این فیلتر یافت نشد.
+                </div>
+              ) : (
+                comments
+                  .filter((c) =>
+                    commentStatusFilter === "all" ? true : c.status === commentStatusFilter
+                  )
+                  .map((c) => {
+                    const confirmKey = `comment-${c.id}`;
+                    const statusColor =
+                      c.status === "approved"
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900"
+                        : c.status === "rejected"
+                        ? "bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-900"
+                        : "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900";
+                    const statusText =
+                      c.status === "approved"
+                        ? "تأییدشده"
+                        : c.status === "rejected"
+                        ? "ردشده"
+                        : "در انتظار تأیید";
+                    return (
+                      <div
+                        key={c.id}
+                        className="bg-white dark:bg-[#12161B] border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 space-y-3"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                          <div className="space-y-1 text-xs">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold">{c.authorName}</span>
+                              {c.authorEmail && (
+                                <span className="text-neutral-500" dir="ltr">
+                                  ({c.authorEmail})
+                                </span>
+                              )}
+                              <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${statusColor}`}>
+                                {statusText}
+                              </span>
+                            </div>
+                            <p className="text-neutral-500">
+                              مقاله: <span className="font-semibold text-neutral-700 dark:text-neutral-300">{c.articleTitle || c.articleId}</span> · {new Date(c.createdAt).toLocaleString("fa-IR")}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs shrink-0">
+                            {c.status !== "approved" && (
+                              <button
+                                type="button"
+                                onClick={() => handleModerateComment(c.id, "approved")}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-emerald-600 text-white font-semibold hover:bg-emerald-700 cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>تأیید</span>
+                              </button>
+                            )}
+                            {c.status !== "rejected" && (
+                              <button
+                                type="button"
+                                onClick={() => handleModerateComment(c.id, "rejected")}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-amber-500 text-white font-semibold hover:bg-amber-600 cursor-pointer"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>رد</span>
+                              </button>
+                            )}
+                            {confirmDeleteKey === confirmKey ? (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteComment(c.id)}
+                                className="px-2.5 py-1.5 rounded-md bg-red-600 text-white font-bold cursor-pointer"
+                              >
+                                تأیید حذف
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(confirmKey)}
+                                className="p-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                                title="حذف دیدگاه"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <p className="text-sm leading-7 text-neutral-700 dark:text-neutral-200 whitespace-pre-line border-t border-neutral-100 dark:border-neutral-800 pt-2.5">
+                          {c.body}
+                        </p>
+                      </div>
+                    );
+                  })
+              )}
+            </div>
+          </div>
+        )}
+
         {/* ==================== AUDIT LOG ==================== */}
         {activeTab === "audit" && (
           <div className="space-y-5">
@@ -1898,10 +2140,56 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
                   <span className="font-semibold">زمان مطالعه</span>
                   <input value={artForm.readTime} onChange={(e) => setArtForm({ ...artForm, readTime: e.target.value })} className="mt-1 w-full px-3 py-2 text-sm rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent" />
                 </label>
-                <label className="block sm:col-span-2">
-                  <span className="font-semibold">نشانی تصویر شاخص (اختیاری — URL یا /src/assets/...)</span>
-                  <input dir="ltr" value={artForm.image} onChange={(e) => setArtForm({ ...artForm, image: e.target.value })} className="mt-1 w-full px-3 py-2 text-sm rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent" />
-                </label>
+                <div className="sm:col-span-2 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">تصویر شاخص (آپلود مستقیم به Supabase Storage یا URL)</span>
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#2DBDB6] text-[#14827C] dark:text-[#3BD1C9] font-semibold cursor-pointer hover:bg-[#2DBDB6]/10">
+                      {uploadingField === "article-image" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      <span>{uploadingField === "article-image" ? "در حال آپلود..." : "آپلود تصویر"}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        className="hidden"
+                        disabled={uploadingField !== null}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) void uploadFileToServer(file, "images", "article-image");
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <input dir="ltr" placeholder="https://..." value={artForm.image} onChange={(e) => setArtForm({ ...artForm, image: e.target.value })} className="w-full px-3 py-2 text-sm rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent" />
+                </div>
+                <div className="sm:col-span-2 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">فایل PDF مقاله / فصلنامه (اختیاری — تا ۱۲ مگابایت)</span>
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#B1005D] text-[#B1005D] dark:border-[#F07AB4] dark:text-[#F07AB4] font-semibold cursor-pointer hover:bg-[#B1005D]/10">
+                      {uploadingField === "article-pdf" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <FileDown className="w-3.5 h-3.5" />
+                      )}
+                      <span>{uploadingField === "article-pdf" ? "در حال آپلود PDF..." : "آپلود فایل PDF"}</span>
+                      <input
+                        type="file"
+                        accept="application/pdf"
+                        className="hidden"
+                        disabled={uploadingField !== null}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) void uploadFileToServer(file, "pdfs", "article-pdf");
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <input dir="ltr" placeholder="https://.../*.pdf" value={artForm.pdfUrl} onChange={(e) => setArtForm({ ...artForm, pdfUrl: e.target.value })} className="w-full px-3 py-2 text-sm rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent" />
+                </div>
                 <label className="block sm:col-span-2">
                   <span className="font-semibold">خلاصه کوتاه</span>
                   <textarea rows={2} value={artForm.summary} onChange={(e) => setArtForm({ ...artForm, summary: e.target.value })} className="mt-1 w-full px-3 py-2 text-sm rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent" />
@@ -1978,10 +2266,31 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
                   <span className="font-semibold">موجودی انبار *</span>
                   <input required type="number" min={0} value={prdForm.stock} onChange={(e) => setPrdForm({ ...prdForm, stock: e.target.value })} className="mt-1 w-full px-3 py-2 text-sm rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent tabular-nums" />
                 </label>
-                <label className="block">
-                  <span className="font-semibold">نشانی تصویر (اختیاری)</span>
-                  <input dir="ltr" value={prdForm.image} onChange={(e) => setPrdForm({ ...prdForm, image: e.target.value })} className="mt-1 w-full px-3 py-2 text-sm rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent" />
-                </label>
+                <div className="block sm:col-span-2 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">تصویر محصول (آپلود مستقیم یا URL)</span>
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#2DBDB6] text-[#14827C] dark:text-[#3BD1C9] font-semibold cursor-pointer hover:bg-[#2DBDB6]/10">
+                      {uploadingField === "product-image" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      <span>{uploadingField === "product-image" ? "در حال آپلود..." : "آپلود تصویر"}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        className="hidden"
+                        disabled={uploadingField !== null}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) void uploadFileToServer(file, "images", "product-image");
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <input dir="ltr" placeholder="https://..." value={prdForm.image} onChange={(e) => setPrdForm({ ...prdForm, image: e.target.value })} className="w-full px-3 py-2 text-sm rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent" />
+                </div>
                 <label className="block sm:col-span-2">
                   <span className="font-semibold">معرفی محصول</span>
                   <textarea rows={3} value={prdForm.synopsis} onChange={(e) => setPrdForm({ ...prdForm, synopsis: e.target.value })} className="mt-1 w-full px-3 py-2 text-sm rounded-lg border border-neutral-300 dark:border-neutral-700 bg-transparent" />
