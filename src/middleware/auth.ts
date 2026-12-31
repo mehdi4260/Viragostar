@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import type { DecodedIdToken } from "firebase-admin/auth";
-import { adminAuth } from "../lib/firebase-admin.ts";
+import { getAdminAuth } from "../lib/firebase-admin.ts";
 
 export interface FirebaseAuthRequest extends Request {
   user?: DecodedIdToken;
@@ -9,6 +9,7 @@ export interface FirebaseAuthRequest extends Request {
 export const verifyFirebaseToken = async (token: string): Promise<DecodedIdToken | null> => {
   if (!token) return null;
   try {
+    const adminAuth = await getAdminAuth();
     return await adminAuth.verifyIdToken(token);
   } catch {
     return null;

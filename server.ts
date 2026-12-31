@@ -4,8 +4,6 @@ import dotenv from "dotenv";
 import path from "path";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
-import mammoth from "mammoth";
-import { GoogleGenAI } from "@google/genai";
 import { verifyFirebaseToken } from "./src/middleware/auth.ts";
 import {
   addSubscriber,
@@ -82,11 +80,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 
-let cachedAi: GoogleGenAI | null = null;
-function getAiClient(): GoogleGenAI | null {
+let cachedAi: import("@google/genai").GoogleGenAI | null = null;
+async function getAiClient(): Promise<import("@google/genai").GoogleGenAI | null> {
   const apiKey = (process.env.GEMINI_API_KEY ?? "").trim();
   if (!apiKey) return null;
   if (!cachedAi) {
+    const { GoogleGenAI } = await import("@google/genai");
     cachedAi = new GoogleGenAI({
       apiKey,
       httpOptions: { headers: { "User-Agent": "aistudio-build" } },
@@ -634,7 +633,7 @@ app.post("/api/orders/:orderId/confirm", async (req: Request, res: Response) => 
 app.post("/api/ai/summarize", async (req: Request, res: Response) => {
   try {
     const { title = "", body = "" } = req.body ?? {};
-    const ai = getAiClient();
+    const ai = await getAiClient();
     if (!ai) {
       return res.status(503).json({
         error: "کلید Gemini در محیط سرور پیکربندی نشده است.",
@@ -1834,6 +1833,9 @@ app.post(
 
       let embeddedImagesCount = 0;
       let featuredImageUrl = "";
+
+      const mammothModule = await import("mammoth");
+      const mammoth = mammothModule.default || mammothModule;
 
       const result = await mammoth.convertToHtml(
         { buffer },

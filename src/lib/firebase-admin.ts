@@ -1,7 +1,8 @@
 import fs from "fs";
 import path from "path";
-import { initializeApp, getApps, getApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
+import type { Auth } from "firebase-admin/auth";
+
+let cachedAdminAuth: Auth | null = null;
 
 function readProjectId(): string | undefined {
   const fromEnv = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || "").trim();
@@ -18,10 +19,14 @@ function readProjectId(): string | undefined {
   return undefined;
 }
 
-const projectId = readProjectId();
-
-const adminApp = getApps().length
-  ? getApp()
-  : initializeApp(projectId ? { projectId } : {});
-
-export const adminAuth = getAuth(adminApp);
+export async function getAdminAuth(): Promise<Auth> {
+  if (cachedAdminAuth) return cachedAdminAuth;
+  const [{ initializeApp, getApps, getApp }, { getAuth }] = await Promise.all([
+    import("firebase-admin/app"),
+    import("firebase-admin/auth"),
+  ]);
+  const projectId = readProjectId();
+  const adminApp = getApps().length ? getApp() : initializeApp(projectId ? { projectId } : {});
+  cachedAdminAuth = getAuth(adminApp);
+  return cachedAdminAuth;
+}
