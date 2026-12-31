@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import path from "path";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
+import mammoth from "mammoth";
 import { GoogleGenAI } from "@google/genai";
 import { verifyFirebaseToken } from "./src/middleware/auth.ts";
 import {
@@ -1766,6 +1767,217 @@ app.post(
         mimeType,
         size: buffer.length,
       });
+    } catch (err) {
+      return res.status(500).json({ error: errorMessage(err) });
+    }
+  }
+);
+
+function decodeHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+    })
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+    });
+}
+
+function cleanBlockText(html: string): string {
+  const withoutTags = html.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, "");
+  return decodeHtmlEntities(withoutTags).replace(/\s+/g, " ").trim();
+}
+
+function formatPersianReadTime(wordCount: number): string {
+  const minutes = Math.max(1, Math.round(wordCount / 180));
+  const faDigits = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"];
+  const numStr = String(minutes).replace(/\d/g, (d) => faDigits[Number(d)] || d);
+  return `${numStr} دقیقه`;
+}
+
+app.post(
+  "/api/admin/articles/import-docx",
+  express.json({ limit: "15mb" }),
+  requireAuth,
+  requireRoles("super_admin", "editor"),
+  async (req: AuthedRequest, res: Response) => {
+    try {
+      const filename = String(req.body?.filename ?? "document.docx").trim();
+      const dataBase64Raw = String(req.body?.dataBase64 ?? "").trim();
+      const saveAsDraft = req.body?.saveAsDraft === true;
+      const requestedCategory = String(req.body?.category ?? "iran-tech").trim() as CategoryId;
+      const category: CategoryId = VALID_CATEGORIES.has(requestedCategory) ? requestedCategory : "iran-tech";
+
+      if (!dataBase64Raw) {
+        return res.status(400).json({ error: "محتوای فایل Word ارسال نشده است." });
+      }
+      if (!/\.docx$/i.test(filename)) {
+        return res.status(400).json({ error: "لطفاً فقط فایل Word با پسوند ‎.docx‎ انتخاب کنید. فایل‌های قدیمی ‎.doc‎ را در Word با Save As به ‎.docx‎ تبدیل کنید." });
+      }
+
+      const cleanedB64 = dataBase64Raw.includes(",") ? dataBase64Raw.split(",").pop() || "" : dataBase64Raw;
+      const buffer = Buffer.from(cleanedB64, "base64");
+      if (buffer.length < 4 || buffer.length > 10 * 1024 * 1024) {
+        return res.status(400).json({ error: "حجم فایل Word باید کمتر از ۱۰ مگابایت باشد." });
+      }
+      if (buffer[0] !== 0x50 || buffer[1] !== 0x4b) {
+        return res.status(400).json({ error: "فایل انتخاب‌شده یک فایل معتبر ‎.docx‎ نیست." });
+      }
+
+      let embeddedImagesCount = 0;
+      let featuredImageUrl = "";
+
+      const result = await mammoth.convertToHtml(
+        { buffer },
+        {
+          convertImage: mammoth.images.imgElement(async (image) => {
+            embeddedImagesCount += 1;
+            if (!featuredImageUrl && isSupabaseStorageAvailable()) {
+              const mimeType = (image.contentType || "").toLowerCase();
+              if (ALLOWED_IMAGE_MIMES.has(mimeType)) {
+                try {
+                  const imgBuffer = await image.readAsBuffer();
+                  if (imgBuffer.length > 0 && imgBuffer.length <= 5 * 1024 * 1024) {
+                    const ext = mimeType.split("/")[1]?.replace("jpeg", "jpg") || "jpg";
+                    const uploaded = await uploadMediaFile({
+                      buffer: imgBuffer,
+                      filename: `docx-cover-${Date.now()}.${ext}`,
+                      mimeType,
+                      folder: "images",
+                    });
+                    featuredImageUrl = uploaded.url;
+                  }
+                } catch {
+                  // Ignore optional cover extraction failure
+                }
+              }
+            }
+            return { src: "" };
+          }),
+        }
+      );
+
+      const html = result.value || "";
+      const tokenRegex = /<(h[1-4]|blockquote|p|li)[^>]*>([\s\S]*?)<\/\1>/gi;
+      const rawItems: Array<{ tag: string; text: string }> = [];
+      let match: RegExpExecArray | null;
+      while ((match = tokenRegex.exec(html)) !== null) {
+        const tag = match[1].toLowerCase();
+        const text = cleanBlockText(match[2]);
+        if (text) {
+          rawItems.push({ tag, text });
+        }
+      }
+
+      const fallbackTitle = filename
+        .replace(/\.docx$/i, "")
+        .replace(/[_-]+/g, " ")
+        .trim()
+        .slice(0, 180) || "مقاله جدید از فایل Word";
+
+      let title = fallbackTitle;
+      let startIndex = 0;
+      if (rawItems.length > 0) {
+        const first = rawItems[0];
+        if (first.tag.startsWith("h") || first.text.length <= 140) {
+          title = first.text.slice(0, 220);
+          startIndex = 1;
+        }
+      }
+
+      const bodyItems = rawItems.slice(startIndex);
+      let subtitle = "";
+      let contentStart = 0;
+      if (bodyItems.length > 0 && bodyItems[0].tag === "p" && bodyItems[0].text.length <= 280 && bodyItems.length > 1) {
+        subtitle = bodyItems[0].text.slice(0, 420);
+        contentStart = 1;
+      }
+
+      const blocks: ArticleBlock[] = [];
+      const textParts: string[] = [];
+      let totalWords = 0;
+
+      for (const item of bodyItems.slice(contentStart)) {
+        totalWords += item.text.split(/\s+/).filter(Boolean).length;
+        if (item.tag.startsWith("h")) {
+          blocks.push({ type: "heading", text: item.text });
+          textParts.push(`## ${item.text}`);
+        } else if (item.tag === "blockquote") {
+          blocks.push({ type: "quote", text: item.text });
+          textParts.push(`> ${item.text}`);
+        } else if (item.tag === "li") {
+          const bullet = `• ${item.text}`;
+          blocks.push({ type: "paragraph", text: bullet });
+          textParts.push(bullet);
+        } else {
+          blocks.push({ type: "paragraph", text: item.text });
+          textParts.push(item.text);
+        }
+      }
+
+      // If document only had title + 1 short paragraph, keep that paragraph in body too
+      if (blocks.length === 0 && subtitle) {
+        blocks.push({ type: "paragraph", text: subtitle });
+        textParts.push(subtitle);
+        totalWords += subtitle.split(/\s+/).filter(Boolean).length;
+      }
+
+      if (blocks.length === 0) {
+        return res.status(400).json({ error: "متن قابل خواندن در فایل Word یافت نشد." });
+      }
+
+      const summarySource = subtitle || blocks.find((b) => b.type === "paragraph")?.text || title;
+      const summary = summarySource.length > 220 ? `${summarySource.slice(0, 217).trim()}...` : summarySource;
+      const readTime = formatPersianReadTime(totalWords);
+      const contentText = textParts.join("\n\n");
+
+      const preview = {
+        title,
+        subtitle,
+        summary,
+        readTime,
+        contentText,
+        image: featuredImageUrl,
+        embeddedImagesCount,
+      };
+
+      if (!saveAsDraft) {
+        await audit(req.admin!, "import_docx_preview", filename, `استخراج پیش‌نمایش مقاله از فایل Word: ${title}`);
+        return res.json({ preview });
+      }
+
+      const baseId = sanitizeId(filename.replace(/\.docx$/i, ""), "article");
+      const existing = await getArticleById(baseId);
+      const id = existing ? `${baseId}-${crypto.randomBytes(2).toString("hex")}` : baseId;
+
+      const article: Article = {
+        id,
+        title,
+        subtitle,
+        category,
+        author: req.admin!.name || "تحریریه ویراگستر",
+        date: new Date().toLocaleDateString("fa-IR"),
+        readTime,
+        image: featuredImageUrl || undefined,
+        accentTone: "teal",
+        featured: false,
+        status: "draft",
+        summary,
+        keyTakeaways: [],
+        content: blocks,
+      };
+
+      const created = await createArticleRecord(article);
+      await audit(req.admin!, "import_docx_draft", created.id, `ورود گروهی مقاله به عنوان پیش‌نویس از فایل Word: ${created.title}`);
+      return res.status(201).json({ article: created, preview });
     } catch (err) {
       return res.status(500).json({ error: errorMessage(err) });
     }

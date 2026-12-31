@@ -161,6 +161,7 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
   const [uploadingField, setUploadingField] = useState<
     "article-image" | "article-pdf" | "product-image" | "banner-top-editorial" | "banner-mid-feed" | null
   >(null);
+  const [docxImporting, setDocxImporting] = useState(false);
 
   // Filters
   const [articleSearch, setArticleSearch] = useState("");
@@ -400,7 +401,12 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }),
       });
-      const data = await res.json();
+      const contentType = res.headers.get("content-type") || "";
+      if (!contentType.includes("application/json")) {
+        setAuthError("سرور بک‌اند ورود در دسترس نیست. اگر روی ورسل هستید، مطمئن شوید آخرین نسخه شامل api/index.js منتشر شده است.");
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setAuthError(data?.error || "ورود ناموفق بود.");
         return;
@@ -443,8 +449,18 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
       const code = (err as { code?: string })?.code ?? "";
       if (code === "auth/popup-closed-by-user") {
         setAuthError("پنجره ورود گوگل بسته شد.");
+      } else if (code === "auth/popup-blocked") {
+        setAuthError("مرورگر پنجره بازشو (Popup) ورود گوگل را مسدود کرد. لطفاً اجازه Popup بدهید یا با رمز سرور وارد شوید.");
+      } else if (code === "auth/unauthorized-domain") {
+        setAuthError("این دامنه در Firebase Authentication (Authorized Domains) مجاز نشده است. با ایمیل/رمز یا ADMIN_PASSCODE وارد شوید.");
+      } else if (code === "auth/operation-not-allowed") {
+        setAuthError("ورود با گوگل در Firebase Authentication فعال نشده است.");
       } else {
-        setAuthError("ورود با حساب گوگل انجام نشد. لطفاً دوباره تلاش کنید.");
+        setAuthError(
+          code
+            ? `ورود با حساب گوگل ناموفق بود (${code}). با رمز عبور سرور (ADMIN_PASSCODE) وارد شوید.`
+            : "ورود با حساب گوگل انجام نشد. لطفاً با رمز عبور سرور وارد شوید."
+        );
       }
     } finally {
       setAuthLoading(false);
@@ -624,6 +640,99 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
       setPanelError(err instanceof Error ? err.message : "آپلود فایل با خطا مواجه شد.");
     } finally {
       setUploadingField(null);
+    }
+  };
+
+  // ---- Word (.docx) Article Import ----
+  const readFileAsDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("خواندن فایل انتخاب‌شده ناموفق بود."));
+      reader.readAsDataURL(file);
+    });
+
+  const handleImportDocxToForm = async (file: File) => {
+    setDocxImporting(true);
+    setPanelError("");
+    try {
+      const dataBase64 = await readFileAsDataUrl(file);
+      const data = await apiFetch("/api/admin/articles/import-docx", {
+        method: "POST",
+        body: JSON.stringify({
+          filename: file.name,
+          dataBase64,
+          saveAsDraft: false,
+        }),
+      });
+      const p = data?.preview;
+      if (!p) throw new Error("پاسخ استخراج فایل Word معتبر نیست.");
+      setArtForm((prev) => ({
+        ...prev,
+        title: p.title || prev.title,
+        subtitle: p.subtitle || prev.subtitle,
+        summary: p.summary || prev.summary,
+        readTime: p.readTime || prev.readTime,
+        contentText: p.contentText || prev.contentText,
+        image: p.image || prev.image,
+      }));
+      if (p.embeddedImagesCount > 0 && p.image) {
+        flashNotice("محتوای فایل Word و تصویر شاخص آن با موفقیت استخراج و در فرم قرار گرفت.");
+      } else if (p.embeddedImagesCount > 0) {
+        flashNotice(
+          `محتوای فایل Word استخراج شد. ${toPersianDigits(p.embeddedImagesCount)} تصویر داخل فایل شناسایی شد؛ می‌توانید تصویر شاخص را جداگانه آپلود کنید.`
+        );
+      } else {
+        flashNotice("محتوای فایل Word با موفقیت استخراج شد. لطفاً دسته‌بندی را بررسی و ذخیره کنید.");
+      }
+    } catch (err) {
+      setPanelError(err instanceof Error ? err.message : "خطا در خواندن فایل Word.");
+    } finally {
+      setDocxImporting(false);
+    }
+  };
+
+  const handleBulkImportDocx = async (files: FileList) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    setDocxImporting(true);
+    setPanelError("");
+    const targetCategory: CategoryId = articleCatFilter === "all" ? "iran-tech" : articleCatFilter;
+    let successCount = 0;
+    let failCount = 0;
+    let lastError = "";
+    try {
+      for (const file of list) {
+        try {
+          const dataBase64 = await readFileAsDataUrl(file);
+          await apiFetch("/api/admin/articles/import-docx", {
+            method: "POST",
+            body: JSON.stringify({
+              filename: file.name,
+              dataBase64,
+              category: targetCategory,
+              saveAsDraft: true,
+            }),
+          });
+          successCount += 1;
+        } catch (err) {
+          failCount += 1;
+          lastError = err instanceof Error ? err.message : "خطای نامشخص";
+        }
+      }
+      if (successCount > 0) {
+        await loadTabData("articles", currentUser!.role);
+        onDataChanged();
+        flashNotice(
+          `${toPersianDigits(successCount)} فایل Word به عنوان پیش‌نویس در دسته‌بندی «${CATEGORY_LABELS[targetCategory]}» وارد شد.${
+            failCount > 0 ? ` (${toPersianDigits(failCount)} مورد ناموفق)` : ""
+          }`
+        );
+      } else if (lastError) {
+        setPanelError(lastError);
+      }
+    } finally {
+      setDocxImporting(false);
     }
   };
 
@@ -1134,9 +1243,17 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
               </div>
               <p className="text-xs leading-6 text-neutral-400">
                 {authStatus.envPasscodeConfigured
-                  ? "رمز عبور مدیر ارشد (تنظیم‌شده در سرور) یا ایمیل و رمز عبور حساب همکار را وارد کنید."
+                  ? "رمز عبور مدیر ارشد (مقدار ADMIN_PASSCODE تنظیم‌شده در سرور) یا ایمیل و رمز عبور حساب همکار را وارد کنید."
                   : "برای مدیریت مطالب، فروشگاه، سفارش‌ها و تنظیمات وارد حساب کاربری خود شوید."}
               </p>
+
+              {authStatus.envPasscodeConfigured && !authStatus.hasAdminUsers && (
+                <div className="p-3 rounded-lg border border-[#2DBDB6]/40 bg-[#2DBDB6]/10 text-[11px] leading-6 text-[#BDF5F2]">
+                  هنوز حساب مدیر با ایمیل و رمز در دیتابیس ساخته نشده است. برای اولین ورود،{" "}
+                  <strong>ایمیل را خالی بگذارید</strong> و فقط مقدار{" "}
+                  <strong dir="ltr" className="font-mono-tabular">ADMIN_PASSCODE</strong> را در فیلد رمز عبور وارد کنید؛ سپس از تب «کاربران و دسترسی‌ها» حساب شخصی خودتان را اضافه کنید.
+                </div>
+              )}
 
               <label className="block">
                 <span className="text-xs text-neutral-300">
@@ -1447,14 +1564,37 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
                   افزودن، ویرایش، تغییر وضعیت و حذف مطالب در ۱۰ دسته‌بندی رسمی
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={openCreateArticle}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#B1005D] hover:bg-[#8E004A] text-white text-xs font-bold cursor-pointer shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-                <span>افزودن مطلب جدید</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <label className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg border border-[#2DBDB6] text-[#14827C] dark:text-[#3BD1C9] hover:bg-[#2DBDB6]/10 text-xs font-bold cursor-pointer">
+                  {docxImporting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Upload className="w-4 h-4" />
+                  )}
+                  <span>{docxImporting ? "در حال ورود Word..." : "ورود گروهی Word (.docx)"}</span>
+                  <input
+                    type="file"
+                    accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    multiple
+                    className="hidden"
+                    disabled={docxImporting}
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files.length > 0) {
+                        void handleBulkImportDocx(e.target.files);
+                      }
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={openCreateArticle}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#B1005D] hover:bg-[#8E004A] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>افزودن مطلب جدید</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-col sm:flex-row gap-3">
@@ -2536,6 +2676,33 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
               <button type="button" onClick={() => setArticleModalOpen(false)} className="p-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSaveArticle} className="p-6 space-y-4 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-dashed border-[#2DBDB6] bg-[#2DBDB6]/5">
+                <div className="space-y-0.5">
+                  <p className="font-bold text-neutral-900 dark:text-neutral-100">ورود سریع از فایل Word (.docx)</p>
+                  <p className="text-[11px] text-neutral-600 dark:text-neutral-400">
+                    تیتر، لید، خلاصه، زمان مطالعه، متن کامل (با تیترهای داخلی و نقل‌قول) و اولین تصویر داخلی به‌طور خودکار پر می‌شود.
+                  </p>
+                </div>
+                <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#14827C] hover:bg-[#0F6964] text-white font-bold cursor-pointer shrink-0">
+                  {docxImporting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5" />
+                  )}
+                  <span>{docxImporting ? "در حال خواندن..." : "انتخاب فایل .docx"}</span>
+                  <input
+                    type="file"
+                    accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    className="hidden"
+                    disabled={docxImporting}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void handleImportDocxToForm(file);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <label className="block sm:col-span-2">
                   <span className="font-semibold">تیتر مطلب *</span>
