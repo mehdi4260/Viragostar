@@ -272,13 +272,20 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
         headers: { Accept: "application/json" },
       });
       const contentType = res.headers.get("content-type") || "";
-      if (!res.ok || !contentType.includes("application/json")) {
+      if (!contentType.includes("application/json")) {
         throw new Error(
-          "سرور بک‌اند مدیریت روی این آدرس در دسترس نیست. اگر سایت روی هاست استاتیک مثل Vercel منتشر شده، سرویس Node.js (فایل server.ts) اجرا نمی‌شود."
+          "سرور بک‌اند مدیریت روی این آدرس در دسترس نیست. لطفاً مطمئن شوید خروجی api/index.js و فایل vercel.json همراه با آخرین نسخه پروژه روی Vercel منتشر (Deploy) شده‌اند."
         );
       }
-      const data: AuthStatus = await res.json();
-      setAuthStatus(data);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          typeof data?.error === "string" && data.error.trim()
+            ? data.error
+            : "خطا در بررسی وضعیت سرور مدیریت. لطفاً متغیرهای محیطی دیتابیس در Vercel را بررسی کنید."
+        );
+      }
+      setAuthStatus(data as AuthStatus);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
         setStatusError("پاسخ سرور مدیریت بیش از حد طول کشید. لطفاً دوباره تلاش کنید.");

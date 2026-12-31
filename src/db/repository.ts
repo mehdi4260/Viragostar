@@ -154,24 +154,28 @@ export async function ensureSeeded(): Promise<void> {
             .onConflictDoNothing();
         }
 
-        const existingBanner = await db.select({ id: adBanners.id }).from(adBanners).limit(1);
-        if (existingBanner.length === 0) {
-          await db
-            .insert(adBanners)
-            .values(
-              DEFAULT_AD_BANNERS.map((b) => ({
-                id: b.id,
-                slot: b.slot,
-                label: b.label,
-                title: b.title,
-                subtitle: b.subtitle,
-                ctaLabel: b.ctaLabel,
-                linkUrl: b.linkUrl,
-                image: b.image ?? null,
-                active: b.active,
-              }))
-            )
-            .onConflictDoNothing();
+        try {
+          const existingBanner = await db.select({ id: adBanners.id }).from(adBanners).limit(1);
+          if (existingBanner.length === 0) {
+            await db
+              .insert(adBanners)
+              .values(
+                DEFAULT_AD_BANNERS.map((b) => ({
+                  id: b.id,
+                  slot: b.slot,
+                  label: b.label,
+                  title: b.title,
+                  subtitle: b.subtitle,
+                  ctaLabel: b.ctaLabel,
+                  linkUrl: b.linkUrl,
+                  image: b.image ?? null,
+                  active: b.active,
+                }))
+              )
+              .onConflictDoNothing();
+          }
+        } catch {
+          // ad_banners may not exist yet in fallback PostgreSQL DB; listAdBanners serves defaults.
         }
       } catch (err) {
         seedPromise = null;

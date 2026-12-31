@@ -4,7 +4,6 @@ import dotenv from "dotenv";
 import path from "path";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import { verifyFirebaseToken } from "./src/middleware/auth.ts";
 import {
@@ -32,6 +31,7 @@ import {
   getUserByIdRaw,
   getUserByUidRaw,
   incrementDiscountUsage,
+  isSupabaseServerConfigured,
   isSupabaseStorageAvailable,
   listAllComments,
   listApprovedCommentsByArticle,
@@ -94,7 +94,16 @@ function getAiClient(): GoogleGenAI | null {
   return cachedAi;
 }
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
+const SESSION_SECRET =
+  (process.env.SESSION_SECRET || "").trim() ||
+  (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.ADMIN_PASSCODE
+    ? crypto
+        .createHash("sha256")
+        .update(
+          `viragostar-session:${process.env.SUPABASE_SERVICE_ROLE_KEY || ""}:${process.env.ADMIN_PASSCODE || ""}`
+        )
+        .digest("hex")
+    : crypto.randomBytes(32).toString("hex"));
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 const VALID_CATEGORIES = new Set<CategoryId>([
@@ -683,6 +692,12 @@ app.post("/api/ai/summarize", async (req: Request, res: Response) => {
 
 app.get("/api/admin/auth/status", async (_req: Request, res: Response) => {
   try {
+    if (!isSupabaseServerConfigured() && !process.env.SQL_HOST) {
+      return res.status(503).json({
+        error:
+          "متغیرهای اتصال دیتابیس روی سرور تنظیم نشده‌اند. لطفاً VITE_SUPABASE_URL و SUPABASE_SERVICE_ROLE_KEY را در تنظیمات Environment Variables پروژه Vercel اضافه و دوباره Deploy کنید.",
+      });
+    }
     const envPasscodeSet = Boolean(getEnvPasscode());
     const userCount = await countUsers();
     const hasUsers = userCount > 0;
@@ -1917,7 +1932,8 @@ app.delete("/api/admin/messages/:id", requireAuth, requireRoles("super_admin", "
 // ==================== SERVER START ====================
 
 async function startServer() {
-  if (process.env.NODE_ENV !== "production") {
+  if (process.env.NODE_ENV !== "production" && !process.env.VERCEL) {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
@@ -1936,7 +1952,17 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error("Failed to start server:", err);
-  process.exit(1);
-});
+const isVercel = Boolean(process.env.VERCEL);
+const isDirectRun =
+  typeof process.argv[1] === "string" &&
+  path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (!isVercel && isDirectRun) {
+  startServer().catch((err) => {
+    console.error("Failed to start server:", err);
+    process.exit(1);
+  });
+}
+
+export { app };
+export default app;

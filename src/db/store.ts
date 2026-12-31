@@ -130,6 +130,7 @@ export const deleteContactMessageRecord: typeof pgRepo.deleteContactMessageRecor
   useSupabase() ? sbRepo.deleteContactMessageRecord(id) : pgRepo.deleteContactMessageRecord(id);
 
 // Media upload (Supabase Storage)
+export const isSupabaseServerConfigured = (): boolean => sbRepo.isSupabaseServerConfigured();
 export const isSupabaseStorageAvailable = (): boolean => useSupabase();
 export const uploadMediaFile = sbRepo.uploadMediaToSupabase;
 
