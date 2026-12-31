@@ -305,13 +305,53 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
     void checkAuthStatus();
   }, [checkAuthStatus]);
 
+  const normalizeOverview = (raw: unknown): OverviewPayload => {
+    const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const rawMetrics = (obj.metrics && typeof obj.metrics === "object"
+      ? obj.metrics
+      : obj.stats && typeof obj.stats === "object"
+      ? obj.stats
+      : {}) as Record<string, unknown>;
+    const rawBreakdown = (obj.categoryBreakdown && typeof obj.categoryBreakdown === "object"
+      ? obj.categoryBreakdown
+      : obj.categoryCounts && typeof obj.categoryCounts === "object"
+      ? obj.categoryCounts
+      : {}) as Record<string, number>;
+    const recentOrders = Array.isArray(obj.recentOrders) ? (obj.recentOrders as OrderRecord[]) : [];
+    const lowStockList = Array.isArray(obj.lowStockList)
+      ? (obj.lowStockList as Product[])
+      : Array.isArray(obj.lowStockProducts)
+      ? (obj.lowStockProducts as Product[])
+      : [];
+    return {
+      metrics: {
+        totalArticles: Number(rawMetrics.totalArticles ?? 0),
+        publishedArticles: Number(rawMetrics.publishedArticles ?? 0),
+        draftArticles: Number(rawMetrics.draftArticles ?? 0),
+        totalProducts: Number(rawMetrics.totalProducts ?? 0),
+        lowStockProducts: Number(rawMetrics.lowStockProducts ?? rawMetrics.lowStockCount ?? 0),
+        totalOrders: Number(rawMetrics.totalOrders ?? 0),
+        pendingOrders: Number(rawMetrics.pendingOrders ?? 0),
+        totalRevenue: Number(rawMetrics.totalRevenue ?? 0),
+        newsletterCount: Number(rawMetrics.newsletterCount ?? 0),
+        activeDiscounts: Number(rawMetrics.activeDiscounts ?? 0),
+        adminUsersCount: Number(rawMetrics.adminUsersCount ?? 0),
+        pendingComments: Number(rawMetrics.pendingComments ?? 0),
+        unreadMessages: Number(rawMetrics.unreadMessages ?? 0),
+      },
+      categoryBreakdown: rawBreakdown,
+      recentOrders,
+      lowStockList,
+    };
+  };
+
   const loadTabData = useCallback(
     async (tab: AdminTab, role: AdminRole) => {
       setPanelError("");
       try {
         if (tab === "dashboard") {
           const data = await apiFetch("/api/admin/overview");
-          setOverview(data);
+          setOverview(normalizeOverview(data));
         } else if (tab === "articles" && (role === "super_admin" || role === "editor")) {
           const data = await apiFetch("/api/admin/articles");
           setArticles(data.articles || []);
@@ -753,7 +793,7 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
       await loadTabData("comments", currentUser!.role);
       if (overview) {
         const ov = await apiFetch("/api/admin/overview").catch(() => null);
-        if (ov) setOverview(ov);
+        if (ov) setOverview(normalizeOverview(ov));
       }
     } catch (err) {
       setPanelError(err instanceof Error ? err.message : "تغییر وضعیت دیدگاه با خطا مواجه شد.");
@@ -819,7 +859,7 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
       await loadTabData("messages", currentUser!.role);
       if (overview) {
         const ov = await apiFetch("/api/admin/overview").catch(() => null);
-        if (ov) setOverview(ov);
+        if (ov) setOverview(normalizeOverview(ov));
       }
     } catch (err) {
       setPanelError(err instanceof Error ? err.message : "تغییر وضعیت پیام با خطا مواجه شد.");
@@ -834,7 +874,7 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
       await loadTabData("messages", currentUser!.role);
       if (overview) {
         const ov = await apiFetch("/api/admin/overview").catch(() => null);
-        if (ov) setOverview(ov);
+        if (ov) setOverview(normalizeOverview(ov));
       }
     } catch (err) {
       setPanelError(err instanceof Error ? err.message : "حذف پیام با خطا مواجه شد.");
@@ -1324,7 +1364,7 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
       label: "دیدگاه‌ها",
       icon: MessageSquare,
       allowed: ["super_admin", "editor"],
-      badge: overview?.metrics.pendingComments || 0,
+      badge: overview?.metrics?.pendingComments || 0,
     },
     { id: "banners", label: "بنرهای تبلیغاتی", icon: Megaphone, allowed: ["super_admin", "editor"] },
     {
@@ -1332,7 +1372,7 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
       label: "پیام‌های تماس",
       icon: Inbox,
       allowed: ["super_admin", "editor"],
-      badge: overview?.metrics.unreadMessages || 0,
+      badge: overview?.metrics?.unreadMessages || 0,
     },
     { id: "products", label: "مدیریت فروشگاه", icon: BookOpen, allowed: ["super_admin", "store_manager"] },
     { id: "orders", label: "سفارش‌ها", icon: ShoppingBag, allowed: ["super_admin", "store_manager"] },
@@ -1474,36 +1514,39 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
               <div className="p-5 rounded-xl bg-white dark:bg-[#12161B] border border-neutral-200 dark:border-neutral-800">
                 <p className="text-xs text-neutral-500">درآمد تاییدشده</p>
                 <p className="mt-2 text-lg sm:text-xl font-extrabold tabular-nums text-[#B1005D] dark:text-[#3BD1C9]">
-                  {formatToman(overview.metrics.totalRevenue)}
+                  {formatToman(overview.metrics?.totalRevenue ?? 0)}
                 </p>
               </div>
               <div className="p-5 rounded-xl bg-white dark:bg-[#12161B] border border-neutral-200 dark:border-neutral-800">
                 <p className="text-xs text-neutral-500">کل سفارش‌ها</p>
                 <p className="mt-2 text-lg sm:text-xl font-extrabold tabular-nums">
-                  {toPersianDigits(overview.metrics.totalOrders)}
+                  {toPersianDigits(overview.metrics?.totalOrders ?? 0)}
                 </p>
                 <p className="mt-1 text-[11px] text-neutral-500">
-                  {toPersianDigits(overview.metrics.pendingOrders)} نیازمند ارسال
+                  {toPersianDigits(overview.metrics?.pendingOrders ?? 0)} نیازمند ارسال
                 </p>
               </div>
               <div className="p-5 rounded-xl bg-white dark:bg-[#12161B] border border-neutral-200 dark:border-neutral-800">
                 <p className="text-xs text-neutral-500">مطالب نشریه</p>
                 <p className="mt-2 text-lg sm:text-xl font-extrabold tabular-nums">
-                  {toPersianDigits(overview.metrics.totalArticles)}
+                  {toPersianDigits(overview.metrics?.totalArticles ?? 0)}
                 </p>
                 <p className="mt-1 text-[11px] text-neutral-500">
-                  {toPersianDigits(overview.metrics.publishedArticles)} منتشرشده · {toPersianDigits(overview.metrics.draftArticles)} پیش‌نویس
+                  {toPersianDigits(overview.metrics?.publishedArticles ?? 0)} منتشرشده · {toPersianDigits(overview.metrics?.draftArticles ?? 0)} پیش‌نویس
                 </p>
               </div>
               <div className="p-5 rounded-xl bg-white dark:bg-[#12161B] border border-neutral-200 dark:border-neutral-800">
                 <p className="text-xs text-neutral-500">محصولات و خبرنامه</p>
                 <p className="mt-2 text-lg sm:text-xl font-extrabold tabular-nums">
-                  {toPersianDigits(overview.metrics.totalProducts)} کالا
+                  {toPersianDigits(overview.metrics?.totalProducts ?? 0)} کالا
                 </p>
                 <p className="mt-1 text-[11px] text-neutral-500">
-                  {toPersianDigits(overview.metrics.newsletterCount)} مشترک · {toPersianDigits(overview.metrics.lowStockProducts)} کم‌موجود
-                  {typeof overview.metrics.pendingComments === "number" && overview.metrics.pendingComments > 0
+                  {toPersianDigits(overview.metrics?.newsletterCount ?? 0)} مشترک · {toPersianDigits(overview.metrics?.lowStockProducts ?? 0)} کم‌موجود
+                  {typeof overview.metrics?.pendingComments === "number" && overview.metrics.pendingComments > 0
                     ? ` · ${toPersianDigits(overview.metrics.pendingComments)} دیدگاه منتظر`
+                    : ""}
+                  {typeof overview.metrics?.unreadMessages === "number" && overview.metrics.unreadMessages > 0
+                    ? ` · ${toPersianDigits(overview.metrics.unreadMessages)} پیام جدید`
                     : ""}
                 </p>
               </div>
@@ -1520,7 +1563,7 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
                     >
                       <span className="font-medium truncate">{CATEGORY_LABELS[cat]}</span>
                       <span className="font-bold tabular-nums text-[#14827C] dark:text-[#3BD1C9]">
-                        {toPersianDigits(overview.categoryBreakdown[cat] ?? 0)}
+                        {toPersianDigits(overview.categoryBreakdown?.[cat] ?? 0)}
                       </span>
                     </div>
                   ))}
@@ -1538,12 +1581,12 @@ export function AdminPanelView({ onBackToSite, onDataChanged }: AdminPanelViewPr
                     {overview.recentOrders.map((o) => (
                       <div key={o.orderId} className="py-3 flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="font-bold truncate">{o.customer.fullName}</p>
+                          <p className="font-bold truncate">{o.customer?.fullName || "مشتری"}</p>
                           <p className="text-neutral-500 font-mono-tabular mt-0.5">{o.orderId}</p>
                         </div>
                         <div className="text-left shrink-0">
-                          <p className="font-bold tabular-nums">{formatToman(o.totalAmount)}</p>
-                          <p className="text-[#14827C] dark:text-[#3BD1C9] mt-0.5">{ORDER_STATUS_LABELS[o.status]}</p>
+                          <p className="font-bold tabular-nums">{formatToman(o.totalAmount ?? 0)}</p>
+                          <p className="text-[#14827C] dark:text-[#3BD1C9] mt-0.5">{ORDER_STATUS_LABELS[o.status] || o.status}</p>
                         </div>
                       </div>
                     ))}

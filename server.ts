@@ -930,12 +930,12 @@ app.get("/api/admin/overview", requireAuth, async (_req: AuthedRequest, res: Res
     }
 
     res.json({
-      stats: {
+      metrics: {
         totalArticles: allArticles.length,
         publishedArticles,
         draftArticles,
         totalProducts: allProducts.length,
-        lowStockCount: lowStockProducts.length,
+        lowStockProducts: lowStockProducts.length,
         totalOrders: allOrders.length,
         paidOrdersCount: paidOrders.length,
         pendingOrders,
@@ -946,9 +946,9 @@ app.get("/api/admin/overview", requireAuth, async (_req: AuthedRequest, res: Res
         activeDiscounts: allDiscounts.filter((d) => d.active).length,
         adminUsersCount: allUsers.length,
       },
-      categoryCounts,
+      categoryBreakdown: categoryCounts,
       recentOrders: allOrders.slice(0, 5),
-      lowStockProducts: lowStockProducts.slice(0, 5),
+      lowStockList: lowStockProducts.slice(0, 5),
       recentAudit: allAudit,
     });
   } catch (err) {
