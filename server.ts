@@ -1952,7 +1952,7 @@ app.post(
       };
 
       if (!saveAsDraft) {
-        await audit(req.admin!, "import_docx_preview", filename, `استخراج پیش‌نمایش مقاله از فایل Word: ${title}`);
+        await audit(req.admin!, "import_docx_preview", filename, `استخراج پیش‌نمایش مقاله از فایل Word: ${title}`).catch(() => undefined);
         return res.json({ preview });
       }
 
@@ -1978,7 +1978,7 @@ app.post(
       };
 
       const created = await createArticleRecord(article);
-      await audit(req.admin!, "import_docx_draft", created.id, `ورود گروهی مقاله به عنوان پیش‌نویس از فایل Word: ${created.title}`);
+      await audit(req.admin!, "import_docx_draft", created.id, `ورود گروهی مقاله به عنوان پیش‌نویس از فایل Word: ${created.title}`).catch(() => undefined);
       return res.status(201).json({ article: created, preview });
     } catch (err) {
       return res.status(500).json({ error: errorMessage(err) });

@@ -69,9 +69,36 @@ function getClient(): SupabaseClient {
   return cachedClient;
 }
 
+function isMissingColumnError(error: unknown, column: string): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { code?: string; message?: string; details?: string };
+  const msg = `${e.message || ""} ${e.details || ""}`.toLowerCase();
+  return (e.code === "PGRST204" || e.code === "42703" || msg.includes("could not find")) && msg.includes(column.toLowerCase());
+}
+
 function wrapError(context: string, error: unknown): never {
   console.error(`Supabase error (${context}):`, error);
-  throw new Error("خطا در ارتباط با پایگاه داده Supabase. لطفاً کمی بعد دوباره تلاش کنید.", { cause: error });
+  const e = (error && typeof error === "object" ? error : {}) as { code?: string; message?: string };
+  const code = String(e.code || "");
+  if (code === "42P01" || code === "PGRST205") {
+    throw new Error(
+      "جدول مورد نظر در پایگاه داده Supabase هنوز ساخته نشده است. لطفاً فایل supabase/upgrade_v2.sql را در Supabase → SQL Editor اجرا کنید.",
+      { cause: error }
+    );
+  }
+  if (code === "42703" || code === "PGRST204") {
+    throw new Error(
+      "ساختار جدول در پایگاه داده Supabase به‌روز نیست (ستون جدید پیدا نشد). لطفاً فایل supabase/upgrade_v2.sql را در Supabase → SQL Editor اجرا کنید.",
+      { cause: error }
+    );
+  }
+  if (code === "23505") {
+    throw new Error("این شناسه قبلاً در پایگاه داده ثبت شده است.", { cause: error });
+  }
+  const suffix = code ? ` (کد: ${code})` : "";
+  throw new Error(`خطا در ارتباط با پایگاه داده Supabase${suffix}. لطفاً کمی بعد دوباره تلاش کنید.`, {
+    cause: error,
+  });
 }
 
 function toDate(val: unknown): Date {
@@ -404,29 +431,33 @@ export async function getArticleById(id: string): Promise<Article | null> {
 export async function createArticleRecord(article: Article): Promise<Article> {
   try {
     await ensureSeeded();
-    const { data, error } = await getClient()
-      .from("articles")
-      .insert({
-        id: article.id,
-        title: article.title,
-        subtitle: article.subtitle,
-        category: article.category,
-        author: article.author,
-        date: article.date,
-        read_time: article.readTime,
-        image: article.image ?? null,
-        image_caption: article.imageCaption ?? null,
-        pdf_url: article.pdfUrl ?? null,
-        accent_tone: article.accentTone ?? "teal",
-        featured: Boolean(article.featured),
-        status: article.status ?? "published",
-        summary: article.summary,
-        key_takeaways: article.keyTakeaways,
-        content: article.content,
-        updated_at: new Date().toISOString(),
-      })
-      .select()
-      .single();
+    const row: Record<string, unknown> = {
+      id: article.id,
+      title: article.title,
+      subtitle: article.subtitle,
+      category: article.category,
+      author: article.author,
+      date: article.date,
+      read_time: article.readTime,
+      image: article.image ?? null,
+      image_caption: article.imageCaption ?? null,
+      pdf_url: article.pdfUrl ?? null,
+      accent_tone: article.accentTone ?? "teal",
+      featured: Boolean(article.featured),
+      status: article.status ?? "published",
+      summary: article.summary,
+      key_takeaways: article.keyTakeaways,
+      content: article.content,
+      updated_at: new Date().toISOString(),
+    };
+    let { data, error } = await getClient().from("articles").insert(row).select().single();
+    if (error && isMissingColumnError(error, "pdf_url")) {
+      const { pdf_url: _ignored, ...rowWithoutPdf } = row;
+      void _ignored;
+      const retry = await getClient().from("articles").insert(rowWithoutPdf).select().single();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     return mapArticleRow(data);
   } catch (err) {
@@ -454,7 +485,14 @@ export async function updateArticleRecord(id: string, article: Partial<Article>)
     if (article.keyTakeaways !== undefined) patch.key_takeaways = article.keyTakeaways;
     if (article.content !== undefined) patch.content = article.content;
 
-    const { data, error } = await getClient().from("articles").update(patch).eq("id", id).select().maybeSingle();
+    let { data, error } = await getClient().from("articles").update(patch).eq("id", id).select().maybeSingle();
+    if (error && isMissingColumnError(error, "pdf_url")) {
+      const { pdf_url: _ignored, ...patchWithoutPdf } = patch;
+      void _ignored;
+      const retry = await getClient().from("articles").update(patchWithoutPdf).eq("id", id).select().maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
     if (error) throw error;
     return data ? mapArticleRow(data) : null;
   } catch (err) {
